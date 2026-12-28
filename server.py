@@ -1,145 +1,414 @@
-import json, os, random, threading, time, uuid
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+# Kvízparti • python server.py • egy közös terem, egy szerverfolyamat
+import os,json,time,random,threading,uuid,html,re,hashlib
+from datetime import datetime,timedelta
+from zoneinfo import ZoneInfo
+from email.utils import parsedate_to_datetime
+from urllib.request import Request,urlopen
+from urllib.parse import urlsplit,quote
+from xml.etree import ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor,as_completed
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
-PORT, TIME, PAUSE = int(os.environ.get("PORT", 8000)), 20, 6
+def get(url):
+    with urlopen(Request(url,headers={'User-Agent':'Kvizparti/2.0 (+https://kvizparti.onrender.com)'}),timeout=10) as r:
+        return r.read(3000000)
 
-def pairs(s): return [tuple(x.strip().split(":")) for x in s.split(";") if x.strip()]
+def make(cat,q,answer,others,src,url,key):
+    if not url.startswith('https://'): return
+    opts=list(dict.fromkeys([answer]+list(others)))[:4]
+    if len({o.casefold() for o in opts})!=4 or max(map(len,opts))>52 or min(map(len,opts))<1:return
+    random.shuffle(opts)
+    return dict(cat=cat,q=q,o=opts,a=opts.index(answer),src=src,url=url,
+                id=hashlib.sha256(key.casefold().encode()).hexdigest()[:20])
 
-COUNTRIES = pairs("""Magyarország:Budapest;Ausztria:Bécs;Szlovákia:Pozsony;Szlovénia:Ljubljana;Horvátország:Zágráb;Szerbia:Belgrád;Románia:Bukarest;Ukrajna:Kijev;Csehország:Prága;Lengyelország:Varsó;Németország:Berlin;Franciaország:Párizs;Olaszország:Róma;Spanyolország:Madrid;Portugália:Lisszabon;Egyesült Királyság:London;Írország:Dublin;Izland:Reykjavík;Norvégia:Oslo;Svédország:Stockholm;Finnország:Helsinki;Dánia:Koppenhága;Észtország:Tallinn;Lettország:Riga;Litvánia:Vilnius;Fehéroroszország:Minszk;Moldova:Chișinău;Bulgária:Szófia;Görögország:Athén;Albánia:Tirana;Észak-Macedónia:Szkopje;Montenegró:Podgorica;Bosznia-Hercegovina:Szarajevó;Belgium:Brüsszel;Hollandia:Amszterdam;Luxemburg:Luxembourg;Svájc:Bern;Málta:Valletta;Ciprus:Nicosia;Oroszország:Moszkva;Törökország:Ankara;Grúzia:Tbiliszi;Örményország:Jereván;Azerbajdzsán:Baku;Irán:Teherán;Irak:Bagdad;Szíria:Damaszkusz;Libanon:Bejrút;Jordánia:Ammán;Szaúd-Arábia:Rijád;Katar:Doha;Omán:Maszkat;Jemen:Szanaa;Afganisztán:Kabul;Pakisztán:Iszlámábád;India:Újdelhi;Nepál:Katmandu;Banglades:Dakka;Thaiföld:Bangkok;Vietnám:Hanoi;Laosz:Vientián;Kambodzsa:Phnom Penh;Malajzia:Kuala Lumpur;Fülöp-szigetek:Manila;Kína:Peking;Mongólia:Ulánbátor;Japán:Tokió;Dél-Korea:Szöul;Észak-Korea:Phenjan;Üzbegisztán:Taskent;Kazahsztán:Asztana;Kirgizisztán:Biskek;Tádzsikisztán:Dusanbe;Türkmenisztán:Aşgabat;Egyiptom:Kairó;Líbia:Tripoli;Tunézia:Tunisz;Algéria:Algír;Marokkó:Rabat;Szudán:Kartúm;Etiópia:Addisz-Abeba;Kenya:Nairobi;Uganda:Kampala;Ruanda:Kigali;Ghána:Accra;Nigéria:Abuja;Szenegál:Dakar;Mali:Bamako;Niger:Niamey;Angola:Luanda;Zambia:Lusaka;Zimbabwe:Harare;Mozambik:Maputo;Namíbia:Windhoek;Botswana:Gaborone;Madagaszkár:Antananarivo;Kanada:Ottawa;Mexikó:Mexikóváros;Kuba:Havanna;Jamaica:Kingston;Guatemala:Guatemalaváros;Panama:Panamaváros;Costa Rica:San José;Nicaragua:Managua;Honduras:Tegucigalpa;Kolumbia:Bogotá;Venezuela:Caracas;Ecuador:Quito;Peru:Lima;Chile:Santiago;Argentína:Buenos Aires;Uruguay:Montevideo;Paraguay:Asunción;Brazília:Brazíliaváros;Ausztrália:Canberra;Új-Zéland:Wellington""")
+def near(x,step=1,minimum=1,maximum=99999):
+    choices=[i for i in range(-4,5) if minimum<=x+i*step<=maximum]
+    windows=[choices[i:i+4] for i in range(len(choices)-3) if 0 in choices[i:i+4]]
+    return [str(x+i*step) for i in random.choice(windows) if i] if windows else []
 
-# vegyjel:név, rendszám szerinti sorrendben
-ELEMENTS = pairs("""H:hidrogén;He:hélium;Li:lítium;Be:berillium;B:bór;C:szén;N:nitrogén;O:oxigén;F:fluor;Ne:neon;Na:nátrium;Mg:magnézium;Al:alumínium;Si:szilícium;P:foszfor;S:kén;Cl:klór;Ar:argon;K:kálium;Ca:kalcium;Sc:szkandium;Ti:titán;V:vanádium;Cr:króm;Mn:mangán;Fe:vas;Co:kobalt;Ni:nikkel;Cu:réz;Zn:cink;Ga:gallium;Ge:germánium;As:arzén;Se:szelén;Br:bróm;Kr:kripton;Rb:rubídium;Sr:stroncium;Y:ittrium;Zr:cirkónium;Nb:nióbium;Mo:molibdén;Tc:technécium;Ru:ruténium;Rh:ródium;Pd:palládium;Ag:ezüst;Cd:kadmium;In:indium;Sn:ón;Sb:antimon;Te:tellúr;I:jód;Xe:xenon;Cs:cézium;Ba:bárium""")
+def chart(book):
+    url=('https://itunes.apple.com/hu/rss/toppaidebooks/limit=100/json' if book else
+         'https://rss.marketingtools.apple.com/api/v2/hu/music/most-played/100/songs.json')
+    data=json.loads(get(url))['feed']
+    rows=[]
+    for x in data['entry' if book else 'results']:
+        if book:
+            title,who,link,genre=x['im:name']['label'],x['im:artist']['label'],x['link']['attributes']['href'],x['category']['attributes']['label']
+        else:
+            title,who,link,genre=x['name'],x['artistName'],x['url'],x['genres'][0]['name']
+        if len(title)<=70 and len(who)<=38 and who.lower() not in title.lower() and 'feat.' not in title.lower():
+            rows.append((title,who,link,genre))
+    for title,who,link,genre in rows:
+        if sum(t.casefold()==title.casefold() for t,*_ in rows)>1:continue
+        pool=[(w,g) for t,w,l,g in rows if not set(w.lower().split())&set(who.lower().split())]
+        pool=[(w,g) for w,g in pool if g==genre and ('&' in w)==('&' in who)]
+        if len(set(w for w,g in pool))<3:continue
+        random.shuffle(pool)
+        pool.sort(key=lambda p:(p[1]!=genre,('&' in p[0])!=('&' in who),abs(len(p[0].split())-len(who.split()))))
+        yield make('Könyvek' if book else 'Zene',
+            ('Ki a szerzője ennek a könyvnek?' if book else 'Ki adja elő a magyar toplistán szereplő dalt?')+'\n„'+title+'”',
+            who,[w for w,g in pool],'Apple Books' if book else 'Apple Music',link,title)
 
-WORKS = pairs("""Az ember tragédiája:Madách Imre;Bánk bán:Katona József;János vitéz:Petőfi Sándor;Toldi:Arany János;Egri csillagok:Gárdonyi Géza;A Pál utcai fiúk:Molnár Ferenc;Az arany ember:Jókai Mór;Szent Péter esernyője:Mikszáth Kálmán;Légy jó mindhalálig:Móricz Zsigmond;Édes Anna:Kosztolányi Dezső;Abigél:Szabó Magda;Tüskevár:Fekete István;Iskola a határon:Ottlik Géza;Sorstalanság:Kertész Imre;Csongor és Tünde:Vörösmarty Mihály;Utas és holdvilág:Szerb Antal;Tóték:Örkény István;Rómeó és Júlia:William Shakespeare;Háború és béke:Lev Tolsztoj;Bűn és bűnhődés:Fjodor Dosztojevszkij;Don Quijote:Miguel de Cervantes;Isteni színjáték:Dante Alighieri;Faust:Johann Wolfgang von Goethe;A nyomorultak:Victor Hugo;Büszkeség és balítélet:Jane Austen;Twist Olivér:Charles Dickens;Az öreg halász és a tenger:Ernest Hemingway;A kis herceg:Antoine de Saint-Exupéry;1984:George Orwell;Odüsszeia:Homérosz;Bovaryné:Gustave Flaubert;A per:Franz Kafka""")
-MUSIC = pairs("""A varázsfuvola:Mozart;A négy évszak:Vivaldi;A hattyúk tava:Csajkovszkij;A kékszakállú herceg vára:Bartók Béla;Háry János:Kodály Zoltán;Hunyadi László:Erkel Ferenc;Aida:Verdi;Carmen:Bizet;Bolero:Ravel;Örömóda:Beethoven;Kék Duna keringő:Johann Strauss;Bohémélet:Puccini;A nibelung gyűrűje:Wagner;Csárdáskirálynő:Kálmán Imre;A víg özvegy:Lehár Ferenc""")
-ART = pairs("""Mona Lisa:Leonardo da Vinci;Csillagos éj:Vincent van Gogh;Guernica:Pablo Picasso;A sikoly:Edvard Munch;Éjjeli őrjárat:Rembrandt;Leány gyöngy fülbevalóval:Johannes Vermeer;Vénusz születése:Botticelli;Az emlékezet állandósága:Salvador Dalí;Magányos cédrus:Csontváry Kosztka Tivadar;Majális:Szinyei Merse Pál;A csók:Gustav Klimt;A Szabadság vezeti a népet:Eugène Delacroix""")
-YEARS = pairs("""a honfoglalás kezdete:895;az Aranybulla kiadása:1222;a muhi csata:1241;a nándorfehérvári diadal:1456;a mohácsi csata:1526;Buda török elfoglalása:1541;Eger ostroma:1552;Buda visszafoglalása:1686;a szatmári béke:1711;a pesti forradalom:1848;a kiegyezés:1867;Budapest egyesítése:1873;a trianoni békeszerződés:1920;a magyar forradalom a szovjetek ellen:1956;Magyarország EU-csatlakozása:2004;a Nyugatrómai Birodalom bukása:476;Nagy Károly császárrá koronázása:800;a hastingsi csata:1066;Konstantinápoly oszmán elfoglalása:1453;Amerika felfedezése Kolumbusz által:1492;Luther 95 tételének közzététele:1517;az amerikai Függetlenségi nyilatkozat:1776;a francia forradalom kitörése:1789;a waterlooi csata:1815;az első világháború kitörése:1914;a második világháború kitörése:1939;az első holdra szállás:1969;a berlini fal leomlása:1989""")
+def clean(s):
+    return ' '.join(html.unescape(re.sub('<[^>]+>','',s)).split())
 
-def build():
-    bank = {}
-    def add(cat, q, good, pool, bad=()):
-        others = list({x for x in pool if x != good and x not in bad})
-        opts = random.sample(others, 3) + [good]
-        random.shuffle(opts)
-        bank.setdefault(cat, []).append({"cat": cat, "q": q, "o": opts, "a": opts.index(good)})
-    for c, cap in COUNTRIES:
-        add("Földrajz", f"Mi {c} fővárosa?", cap, [y for _, y in COUNTRIES])
-        add("Földrajz", f"Melyik ország fővárosa {cap}?", c, [x for x, _ in COUNTRIES])
-    syms, names = zip(*ELEMENTS)
-    for n, (s, name) in enumerate(ELEMENTS, 1):
-        add("Kémia", f"Melyik elem vegyjele: {s}?", name, names)
-        add("Kémia", f"Mi a vegyjele ennek az elemnek: {name}?", s, syms)
-        add("Kémia", f"Melyik elem rendszáma {n}?", name, names)
-    for cat, data, q1, q2 in [("Irodalom", WORKS, "Ki írta: {}?", "Melyiket írta {}?"),
-                              ("Zene", MUSIC, "Ki a zeneszerzője: {}?", "Melyiket szerezte {}?"),
-                              ("Művészet", ART, "Ki festette: {}?", "Melyiket festette {}?")]:
-        for work, who in data:
-            add(cat, q1.format(work), who, [w for _, w in data])
-            add(cat, q2.format(who), work, [w for w, _ in data], [w for w, a in data if a == who])
-    for ev, y in YEARS:
-        add("Történelem", f"Melyik évben történt {ev}?", y, [z for _, z in YEARS])
-        others = [e for e, z in YEARS if z != y]
-        add("Történelem", f"Melyik esemény kötődik ehhez az évhez: {y}?", ev, others)
-    for _ in range(300):
-        a, b, c = random.randint(3, 19), random.randint(3, 19), random.randint(2, 50)
-        r = a * b + c
-        add("Matek", f"Mennyi {a} × {b} + {c}?", str(r), [str(r + d) for d in (-10, -2, -1, 1, 2, 10)])
-    def roman(n):
-        out = ""
-        for v, s in zip((100, 90, 50, 40, 10, 9, 5, 4, 1), "C XC L XL X IX V IV I".split()):
-            while n >= v: out, n = out + s, n - v
-        return out
-    for n in random.sample(range(4, 400), 200):
-        add("Római számok", f"Melyik szám ez: {roman(n)}?", str(n), [str(n + d) for d in (-10, -2, -1, 1, 2, 10)])
-    return bank
+def wiki(day):
+    month='Január Február Március Április Május Június Július Augusztus Szeptember Október November December'.split()[day.month-1]
+    url='https://hu.wikipedia.org/wiki/'+quote(month+'_'+str(day.day))
+    page=get(url).decode()
+    events,sep,people=page.partition('<h2 id="Születések"')
+    if not sep:return
+    label=month.lower()+' '+str(day.day)+'.'
+    source='Wikipédia • '+label+' • CC BY-SA 4.0, átdolgozva'
+    for row in re.findall(r'<li\b[^>]*>(.*?)</li>',events,re.S):
+        m=re.fullmatch(r'(\d{4})\.? [–-] (.{22,116})',clean(row))
+        if not m:continue
+        y,ev=m.groups()
+        if re.search(r'\b\d{4}\b|\[|\]|†|\*',ev) or int(y)>day.year:continue
+        yield make('Évforduló','Melyik évben történt? • '+label+'\n'+ev,y,near(int(y),random.choice([1,2,5,10]),1,day.year),source,url,ev)
+    for row in re.findall(r'<li\b[^>]*>(.*?)</li>',people.split('<h2')[0],re.S):
+        m=re.match(r'(\d{4})\.? [–-] (.+)',clean(row))
+        links=re.findall(r'<a\b[^>]*>(.*?)</a>',row,re.S)
+        if not m or len(links)<2:continue
+        y,desc=m.groups()
+        name=clean(links[1])
+        if not desc.startswith(name+' ') or not 5<len(name)<32 or int(y)<1800:continue
+        role=re.split(r'[,;(\[]',desc[len(name):])[0].strip()
+        if not 4<len(role)<48 or role[0].isupper():continue
+        jobs=['színész','labdarúgó','író','költő','énekes','festőművész','zeneszerző','rendező','kézilabdázó','úszó','vízilabdázó','tornász','vívó','kosárlabdázó','zongoraművész','hegedűművész','szobrász','történész','fizikus','matematikus','orvos','építész','kémikus','csillagász']
+        matched=[j for j in jobs if re.search(r'\b'+j+r'(?:nő)?\b',desc)]
+        if len(matched)==1 and role.endswith(matched[0]):
+            job=matched[0]
+            category=next(group for group in (jobs[7:13]+[jobs[1]],jobs[17:],jobs[:7]+jobs[13:17]) if job in group)
+            wrong=random.sample([j for j in category if j!=job and j not in desc],3)
+            yield make('Hírességek',f'Melyik megnevezés szerepel {name} neve mellett az évfordulónaptárban?\nSzületett {y}. {label}',job,wrong,source,url,name)
+            continue
+        yield make('Hírességek',f'Melyik évben született {name} ({role})?\nA születésnapja {label}',y,near(int(y),random.choice([2,4,5]),1,day.year),source,url,name)
 
-BANK = build()
+def news(url):
+    for item in ET.fromstring(get(url)).iter('item'):
+        try:date=parsedate_to_datetime(item.findtext('pubDate')).timestamp()
+        except Exception:continue
+        if not -600<time.time()-date<72*3600:continue
+        title=clean(item.findtext('title') or '')
+        if len(title)>114 or len(title)<32:continue
+        hits=list(re.finditer(r'(?<![\w.,\-])([1-9]\d{0,2}) (?=éve\b|éves\b|millió|milliárd|százalék|méter|kilométer|nap|ór|perc|gól|fok|ember|ország|pont|hely|ezer)',title))
+        if len(hits)!=1:continue
+        m=hits[0]; a=m[1]
+        if m.start()>1 and title[m.start()-2].isdigit():continue
+        if re.search(r'\baz? $',title[:m.start()],re.I):continue
+        label=urlsplit(url).hostname+' • '+datetime.fromtimestamp(date).strftime('%m.%d.')
+        yield make('Friss hírek','Melyik szám hiányzik a hírcímből?\n„'+title[:m.start()]+'___'+title[m.end(1):]+'”',a,near(int(a),max(1,int(a)//10)),label,item.findtext('link') or '',title)
 
-def pick(n):
-    """Témakörönként körbe haladva választ, így a játék vegyes."""
-    pools = [random.sample(v, len(v)) for v in BANK.values()]
-    random.shuffle(pools)
-    out, seen, i = [], set(), 0
-    while len(out) < n and any(pools):
-        p = pools[i % len(pools)]; i += 1
-        if p:
-            q = p.pop()
-            if q["q"] not in seen: seen.add(q["q"]); out.append(q)
-    return out
+def sport():
+    url='https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard'
+    rows=[]
+    for x in json.loads(get(url))['events']:
+        a,b=[t['team']['displayName'] for t in x['competitions'][0]['competitors']]
+        rows.append((a,b,x['date'][:10],x['links'][0]['href']))
+    for a,b,date,link in rows:
+        others=[w for pair in rows for w in pair[:2] if w not in (a,b)]
+        random.shuffle(others)
+        yield make('Sport',f'Premier League • {date}\nMelyik csapat az ellenfele ezen a játéknapon?\n{a}',b,others,'ESPN',link,date+a)
 
-lock = threading.Lock()
-G = {"phase": "lobby", "players": {}, "qs": [], "i": 0, "t": 0}
+def rates():
+    url='https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml'
+    root=ET.fromstring(get(url))
+    date=next(x.get('time') for x in root.iter() if x.get('time'))
+    names=dict(HUF='forint',JPY='japán jen',CZK='cseh korona',TRY='török líra',INR='indiai rúpia',NOK='norvég korona',SEK='svéd korona',MXN='mexikói peso',ISK='izlandi korona',KRW='dél-koreai von')
+    for x in root.iter():
+        c=x.get('currency')
+        if c in names:
+            v=round(float(x.get('rate')))
+            yield make('Gazdaság',f'Hány {names[c]} volt egy euró az EKB árfolyamán, egészre kerekítve?\n{date}',str(v),near(v,max(1,v//9)),'Európai Központi Bank',url,date+c)
 
-def tick():
-    now, P = time.time(), G["players"].values()
-    if G["phase"] == "q" and (now - G["t"] >= TIME or (P and all(p["ans"] is not None for p in P))):
-        good = G["qs"][G["i"]]["a"]
-        for p in P:
-            p["gain"] = 500 + int(500 * max(0, TIME - p["at"]) / TIME) if p["ans"] == good else 0
-            p["score"] += p["gain"]
-        G.update(phase="reveal", t=now)
-    elif G["phase"] == "reveal" and now - G["t"] >= PAUSE:
-        if G["i"] + 1 >= len(G["qs"]): G["phase"] = "end"
-        else: next_q(G["i"] + 1)
+def fetch(n,used):
+    day=datetime.now(ZoneInfo('Europe/Budapest')).date()
+    jobs=[(chart,True),(chart,False),(sport,),(rates,)]+[(wiki,day-timedelta(days=i)) for i in range(3)]+[(news,url) for url in ('https://telex.hu/rss','https://hvg.hu/rss','https://index.hu/24ora/rss/')]
+    groups={}
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for fut in as_completed([pool.submit(lambda f,*a:list(f(*a)),*j) for j in jobs]):
+            try:
+                for q in fut.result():
+                    if q and q['id'] not in used:groups.setdefault(q['cat'],{})[q['id']]=q
+            except Exception as e:print('Forráshiba',type(e).__name__,flush=True)
+    print('Elérhető:',{k:len(v) for k,v in groups.items()},flush=True)
+    result=[]
+    while groups and len(result)<n:
+        keys=list(groups);random.shuffle(keys)
+        for k in keys:
+            g=groups[k]
+            result.append(g.pop(random.choice(list(g))))
+            if not g:del groups[k]
+            if len(result)==n:break
+    return result
 
-def next_q(i):
-    for p in G["players"].values(): p.update(ans=None, at=0, gain=0)
-    G.update(phase="q", i=i, t=time.time())
+lock=threading.Lock()
+players={}
+seen=set()
+G=dict(phase='lobby',qs=[],i=0,end=0,run='',error='')
+now=time.monotonic
+def reset():
+    G.update(phase='lobby',qs=[],i=0,end=0,run='',error='')
+    for p in players.values():p.update(score=0,ans=None,gain=0)
 
-def state(pid):
-    s = {"phase": G["phase"], "total": len(G["qs"]), "i": G["i"],
-         "top": sorted(([p["name"], p["score"]] for p in G["players"].values()), key=lambda x: -x[1])}
-    if G["phase"] in ("q", "reveal"):
-        q = G["qs"][G["i"]]
-        s.update(cat=q["cat"], q=q["q"], o=q["o"], left=max(0, int(TIME - (time.time() - G["t"]) + .99)),
-                 answered=sum(p["ans"] is not None for p in G["players"].values()))
-        if G["phase"] == "reveal": s["a"] = q["a"]
-    p = G["players"].get(pid)
-    if p: s["me"] = {"ans": p["ans"], "gain": p["gain"], "score": p["score"], "name": p["name"]}
+def load(run,n,used):
+    try:qs=fetch(n,used)
+    except Exception:qs=[]
+    with lock:
+        if G['run']!=run or G['phase']!='load':return
+        if len(qs)<n:
+            reset()
+            G['error']=f'Most csak {len(qs)} új kérdés érhető el. Válassz rövidebb játékot, vagy próbáld később!'
+        else:G.update(phase='ready',qs=qs,end=now()+3.4)
+
+def tick(t):
+    for k in list(players):
+        if t-players[k]['seen']>60:del players[k]
+    if not players:
+        reset()
+        return
+    phase=G['phase']
+    if phase=='load' and t>=G['end']:
+        reset()
+        G['error']='A források nem válaszoltak időben. Próbáld újra!'
+    elif phase in ('ready','show') and t>=G['end']:
+        if phase=='show':G['i']+=1
+        if G['i']==len(G['qs']):
+            G.update(phase='end',end=0)
+            return
+        for p in players.values():p.update(ans=None,gain=0)
+        G.update(phase='q',end=t+20)
+        seen.add(G['qs'][G['i']]['id'])
+    elif phase=='q' and (t>=G['end'] or all(p['ans']!=None for p in players.values())):
+        good=[p for p in players.values() if p['ans']==G['qs'][G['i']]['a']]
+        for p in good:p['gain']=1
+        if good:min(good,key=lambda p:p['at'])['gain']=1.5
+        for p in good:p['score']+=p['gain']
+        G.update(phase='show',end=t+6)
+
+def play(d):
+    t=now()
+    tick(t)
+    pid=d.get('pid','')
+    action=d.get('action')
+    p=players.get(pid)
+    if p:p['seen']=t
+    if action=='leave' and p:
+        del players[pid];p=None
+        tick(t)
+    if action=='join' and not p and G['phase']=='lobby':
+        name=' '.join(str(d.get('name','')).split())[:16]
+        if not name or any(x['name'].casefold()==name.casefold() for x in players.values()):
+            return dict(error='Válassz másik, még szabad nevet!')
+        pid=uuid.uuid4().hex
+        p=players[pid]=dict(name=name,seen=t,score=0,ans=None,gain=0)
+    host=bool(p and pid==next(iter(players)))
+    if host and action=='reset':reset()
+    if host and action=='start' and G['phase']=='lobby':
+        n=max(1,min(100,int(d['n'])))
+        run=uuid.uuid4().hex
+        G.update(phase='load',run=run,error='',end=t+27)
+        used=seen.union(str(x) for x in d.get('used',[])[:2500])
+        threading.Thread(target=load,args=(run,n,used),daemon=True).start()
+    if action=='answer' and p and G['phase']=='q' and d.get('run')==G['run'] and d.get('i')==G['i'] and p['ans']==None and type(d.get('k')) is int and 0<=d['k']<4:
+        p.update(ans=d['k'],at=t)
+        tick(t)
+    phase=G['phase']
+    s=dict(phase=phase,host=host,run=G['run'],i=G['i'],total=len(G['qs']),left=max(0,G['end']-t),error=G['error'],
+           top=sorted([[x['name'],x['score'],x['gain']] for x in players.values()],key=lambda row:-row[1]))
+    if p:s.update(pid=pid,name=p['name'],ans=p['ans'],gain=p['gain'])
+    if phase in ('q','show'):
+        q=G['qs'][G['i']]
+        s.update(q=q['q'],cat=q['cat'],o=q['o'],answered=sum(x['ans']!=None for x in players.values()))
+        if phase=='show':s.update(q)
+    if phase=='end':s['ids']=[x['id'] for x in G['qs']]
     return s
 
-PAGE = '<!doctype html><html lang="hu"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kvíz</title>\n<style>\nbody{margin:0;background:#1d2b53;color:#fff;font:20px/1.4 "Trebuchet MS",sans-serif;text-align:center}\nmain{max-width:900px;margin:auto;padding:16px}h1{font-size:1.5em}\nbutton,input,select{font:inherit;padding:14px;border:0;border-radius:8px;margin:6px 0}\n.o{display:block;width:100%;color:#111;background:#ffd23f;min-height:64px}\n.o:nth-of-type(2){background:#5ee0c1}.o:nth-of-type(3){background:#ff9bb0}.o:nth-of-type(4){background:#a9c8ff}\n.dim{opacity:.3}.sel{outline:5px solid #fff}.time{font-size:3em;font-weight:bold}\n#qr svg{width:min(70vw,340px);height:auto;background:#fff;border-radius:12px}\nbody{min-height:100vh;background:radial-gradient(circle at 50% 0,#4b2a8a,#140b33 70%) fixed}\n.logo{font:900 clamp(2.6em,12vw,5em)/1 Impact,"Arial Black",sans-serif;color:#ffd23f;text-shadow:0 5px 0 #d6336c,0 0 30px #ff9bb0;margin:16px 0;transform:rotate(-3deg)}\n.lamps{height:14px;background:radial-gradient(circle,#fff6b0 5px,transparent 6px) 0 0/28px 14px;animation:l 1s steps(2) infinite}\n@keyframes l{to{background-position:28px 0}}\nmain button:not(.o){background:#d6336c;color:#fff;font-weight:bold;box-shadow:0 5px 0 #8a1c46;cursor:pointer}\n.win{font-size:clamp(2.5em,11vw,5em);font-weight:900;text-transform:uppercase;color:#ffd23f;text-shadow:0 0 25px #ff9bb0;overflow-wrap:anywhere;margin:10px 0}\ncanvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}\n@media(prefers-reduced-motion:reduce){.lamps{animation:none}}\n</style><canvas id="fx"></canvas><main id="m">Betöltés…</main><script>\nlet HOST=false,m=document.getElementById(\'m\');\nlet pid=\'\';try{pid=localStorage.pid||\'\'}catch(e){}\nlet last=\'\';\nconst esc=s=>String(s).replace(/[&<>"]/g,c=>\'&#\'+c.charCodeAt(0)+\';\');\nconst api=async u=>(await fetch(u)).json();\nasync function join(){sound();const n=document.getElementById(\'n\').value.trim();if(!n)return;\n pid=(await api(\'/join?name=\'+encodeURIComponent(n))).pid;try{localStorage.pid=pid}catch(e){}last=\'\'}\nlet ac;\nfunction sound(){try{ac=ac||new AudioContext();ac.resume()}catch(e){}}\nfunction noise(at,len,vol,freq,type){const b=ac.createBuffer(1,ac.sampleRate*len,ac.sampleRate),d=b.getChannelData(0);\n for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3);\n const n=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();n.buffer=b;f.type=type;f.frequency.value=freq;g.gain.value=vol;\n n.connect(f).connect(g).connect(ac.destination);n.start(ac.currentTime+at)}\nfunction applause(){if(!ac)return;[523,659,784,1047].forEach((h,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.15;\n  o.type=\'triangle\';o.frequency.value=h;g.gain.setValueAtTime(.25,t);g.gain.exponentialRampToValueAtTime(.001,t+.6);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.6)});\n for(let i=0;i<700;i++)noise(.6+Math.random()*6,.05,.08+Math.random()*.15,900+Math.random()*2000,\'bandpass\')}\nfunction party(){const c=document.getElementById(\'fx\'),x=c.getContext(\'2d\');c.width=innerWidth;c.height=innerHeight;applause();\n let p=[],f=0;(function draw(){x.clearRect(0,0,c.width,c.height);\n  if(last.startsWith(\'end\')&&f<600){if(f%35==0){const X=Math.random()*c.width,Y=Math.random()*c.height*.6,h=Math.random()*360;\n    for(let i=0;i<70;i++){const a=Math.random()*7,v=Math.random()*5;p.push({x:X,y:Y,u:Math.cos(a)*v,v:Math.sin(a)*v,l:70,h})}\n    if(ac){noise(0,1,.7,500,\'lowpass\');noise(.1,.8,.2,3000,\'highpass\')}}}\n  p=p.filter(q=>q.l-->0);for(const q of p){q.x+=q.u;q.y+=q.v;q.v+=.05;x.fillStyle=`hsla(${q.h},100%,65%,${q.l/70})`;x.fillRect(q.x,q.y,4,4)}\n  if(++f<600||p.length)requestAnimationFrame(draw)})()}\nfunction start(){sound();api(\'/start?pid=\'+pid+\'&n=\'+document.getElementById(\'cnt\').value)}\nfunction answer(k){api(\'/answer?pid=\'+pid+\'&k=\'+k)}\nconst board=s=>s.top.map((p,i)=>`<div>${i+1}. ${esc(p[0])}: ${p[1]} pont</div>`).join(\'\');\nfunction view(s){\n if(s.phase==\'lobby\'){\n  const h=HOST?`<p>Kérdések száma: <select id="cnt">${[5,10,15,20,30,50,100].map(n=>`<option ${n==10?\'selected\':\'\'}>${n}</option>`).join(\'\')}</select> <button onclick="start()">Játék indítása</button></p>`:\'\';\n  return `<div class="lamps"></div><div class="logo">KVÍZPARTI</div><div class="lamps"></div>`+(s.me?`<h1>Bent vagy, ${esc(s.me.name)}!</h1>`:\'<input id="n" maxlength="16" placeholder="A neved"> <button onclick="join()">Csatlakozom</button>\')+h+\'<div id="pl"></div>\'}\n if(!s.me)return \'<h1>A játék már fut.</h1><p>A következő körben csatlakozhatsz.</p>\';\n if(s.phase==\'end\')return `<h1>🏆 A győztes 🏆</h1><div class="win">${s.top.filter(p=>p[1]==s.top[0][1]).map(p=>esc(p[0])).join(\' és \')}</div>${board(s)}`+(HOST?\'<p><button onclick="api(\\\'/reset?pid=\\\'+pid)">Új játék</button></p>\':\'\');\n const rev=s.phase==\'reveal\';\n return `<p>${s.i+1}/${s.total}, ${s.cat}</p><h1>${esc(s.q)}</h1><div class="time" id="tm"></div>`+\n  s.o.map((o,k)=>`<button class="o ${rev&&k!=s.a?\'dim\':\'\'} ${s.me&&s.me.ans===k?\'sel\':\'\'}" ${rev||s.me.ans!==null?\'disabled\':\'\'} onclick="answer(${k})">${esc(o)}</button>`).join(\'\')+\n  (rev?(`<h1>${s.me.gain?\'Helyes! +\'+s.me.gain:\'Most nem talált.\'}</h1><p>Összesen: ${s.me.score}</p>`+(HOST?board(s):\'\')):\'\')}\nasync function loop(){\n try{const s=await api(\'/state?pid=\'+pid);\n  HOST=s.host;const key=[HOST,s.phase,s.i,s.me?s.me.name+s.me.ans:\'\'].join();\n  if(key!=last){const was=last;m.innerHTML=view(s);last=key;if(s.phase==\'end\'&&!was.startsWith(\'end\'))party()}\n  const t=document.getElementById(\'tm\'),pl=document.getElementById(\'pl\');\n  if(t)t.textContent=s.phase==\'q\'?s.left:\'\';\n  if(pl)pl.textContent=\'Játékosok (\'+s.top.length+\'): \'+s.top.map(p=>p[0]).join(\', \');\n }catch(e){last=\'\';m.textContent=\'Nincs kapcsolat a géppel…\'}\n setTimeout(loop,500)}\nloop();\n</script></html>'
-
-class H(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def send(self, body, kind="application/json"):
-        data = body.encode()
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*a):pass
+    def send(self,data,kind='text/html'):
+        b=data.encode()
         self.send_response(200)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header('Content-Type',kind+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Length',str(len(b)))
         self.end_headers()
-        if self.command != "HEAD": self.wfile.write(data)
-    def do_HEAD(self): self.send("", "text/html")
+        if self.command!='HEAD':self.wfile.write(b)
     def do_GET(self):
-        u = urlparse(self.path)
-        a = {k: v[0] for k, v in parse_qs(u.query).items()}
-        if u.path in ("/", "/play"): return self.send(PAGE, "text/html")
-        with lock:
-            P, now, pid = G["players"], time.time(), a.get("pid")
-            if pid in P: P[pid]["seen"] = now
-            # aki 60 másodperce nem jelentkezik, kiesik (a házigazda szerepe továbbszáll)
-            for k in [k for k, p in P.items() if now - p["seen"] > 60]: del P[k]
-            if not P: G.update(phase="lobby", qs=[], i=0)
-            tick()
-            host = next(iter(P), None)
-            if u.path == "/join" and G["phase"] == "lobby":
-                pid = uuid.uuid4().hex
-                P[pid] = {"name": a.get("name", "")[:16] or "Játékos", "score": 0, "ans": None, "at": 0, "gain": 0, "seen": now}
-                return self.send(json.dumps({"pid": pid}))
-            p = P.get(pid)
-            if u.path == "/start" and p and pid == host and G["phase"] == "lobby":
-                G["qs"] = pick(min(100, max(1, int(a.get("n", 10))))); next_q(0)
-            elif u.path == "/answer" and p and G["phase"] == "q" and p["ans"] is None and a.get("k") in ("0", "1", "2", "3"):
-                p.update(ans=int(a["k"]), at=now - G["t"])
-            elif u.path == "/reset" and p and pid == host:
-                G.update(phase="lobby", qs=[], i=0)
-                for x in P.values(): x.update(score=0, ans=None)
-            s = state(pid)
-            s["host"] = bool(p) and pid == host
-            self.send(json.dumps(s))
+        if urlsplit(self.path).path in ('/','/play','/play/'):self.send(PAGE)
+        else:self.send_error(404)
+    do_HEAD=do_GET
+    def do_POST(self):
+        try:
+            n=int(self.headers.get('Content-Length',0))
+            if self.path!='/game' or not 0<n<90000 or self.headers.get_content_type()!='application/json':raise ValueError()
+            d=json.loads(self.rfile.read(n))
+            with lock:data=json.dumps(play(d))
+        except (ValueError,TypeError,KeyError,AttributeError):return self.send_error(400)
+        self.send(data,'application/json')
 
-if __name__ == "__main__":
-    print("Fut a(z)", PORT, "porton")
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+PAGE=r'''<!DOCTYPE html>
+<html lang="hu"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kvízparti • Kecske Karcsival</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#fff9ed;background:#120d31;font:16px/1.35 system-ui,sans-serif;text-align:center}
+.stage{position:fixed;inset:0;overflow:hidden;z-index:-1;background:radial-gradient(ellipse at 50% 24%,#753abb,#342067 41%,#110f2b 82%)}
+.stage:before,.stage:after{content:'';position:absolute;top:-2%;width:46%;height:100%;left:0;transform-origin:50% 0;clip-path:polygon(48% 0,52% 0,100% 100%,0 100%);background:linear-gradient(#fff9c952,transparent 83%);animation:swing 6s ease-in-out infinite alternate}
+.stage:after{left:54%;animation-direction:alternate-reverse}
+@keyframes swing{from{transform:rotate(-30deg)}to{transform:rotate(30deg)}}
+.drape{position:fixed;inset:0 auto 0 0;width:clamp(14px,calc(50vw - 280px),17vw);background:repeating-linear-gradient(90deg,#37052a,#b00e41 28%,#650828 57%,#e82649 76%,#410327);border-right:4px solid #ffbb46;box-shadow:0 0 30px #130425;animation:open 1s both;z-index:2}
+.drape.r{left:auto;right:0;transform:scaleX(-1)}
+@keyframes open{from{width:51%}}
+main{width:min(94%,560px);margin:auto;padding:14px 0 35px}header,.row,.line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{padding:0 5px;color:#ffdc76;font-weight:950;letter-spacing:1px}
+button,input,select{font:inherit;font-weight:750;border:none;border-radius:15px;padding:14px;width:100%;color:#211543;background:#fff9eb;min-height:48px}
+button{cursor:pointer;background:linear-gradient(#ffeb82,#ffb332);box-shadow:0 5px #ad521e;transition:transform .14s}
+button:active{transform:translateY(4px)}button:disabled{cursor:default}
+.small{width:auto;padding:7px 12px;min-height:34px;background:#302559;color:white;border:1px solid #ffffff36;box-shadow:none;font-size:13px}
+.box{background:linear-gradient(145deg,#32245bf5,#1e183cf7);border:1px solid #a68eff66;border-radius:24px;padding:18px;margin:14px 0;box-shadow:0 12px 32px #09032355}
+h1,h2,p{margin:9px 0}h2{font-size:clamp(18px,4.6vw,24px);line-height:1.26;white-space:pre-line}
+.mark{display:inline-block;background:radial-gradient(circle,#fff6ac 2px,transparent 3px) 0 0/14px 14px,#aa2d47;padding:10px;border:3px solid #ffb539;border-radius:25px;box-shadow:0 6px #69193d,0 0 35px #ffae525c;transform:rotate(-3deg);animation:shine 1.4s infinite alternate;margin:4px auto 16px}
+.mark b{display:block;background:linear-gradient(#53134e,#220f48);color:#ffdc60;letter-spacing:-2px;border-radius:14px;padding:0 17px 5px;font-size:clamp(36px,10vw,62px);font-weight:1000;text-shadow:0 3px #be4222,0 5px #881935}
+@keyframes shine{to{filter:brightness(1.2)}}
+.gold,a{color:#ffda69}small,.hint{color:#d5c9f8;font-size:14px}.tag{font-size:12px;font-weight:900;letter-spacing:1.3px;text-transform:uppercase;color:#ffda69}
+.goat{width:172px;display:block;margin:auto;overflow:visible;animation:bob 2s infinite ease-in-out}
+@keyframes bob{50%{transform:translateY(-5px) rotate(3deg)}}
+.eyes{transform-origin:90px 75px;animation:blink 4s infinite}
+@keyframes blink{47%,53%{transform:scaleY(1)}50%{transform:scaleY(.05)}}
+.win{animation:hop .55s infinite alternate}@keyframes hop{to{transform:translateY(-15px) rotate(-8deg)}}
+.sad{transform:rotate(-10deg);animation:none}
+.line{padding:9px;border-bottom:1px solid #ffffff19;text-align:left}.line span{flex:1;overflow-wrap:anywhere}.line:first-of-type{color:#ffdb62}
+.clock{width:60px;height:60px;flex-shrink:0;padding:5px;border-radius:50%;background:#ffde60}.clock b{display:grid;place-items:center;height:100%;border-radius:50%;background:#1b1443;font-size:26px}
+.track{height:6px;border-radius:9px;background:#ffffff20;overflow:hidden;margin:11px 0}.track i{display:block;background:#60f6d5;height:100%}
+.answers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px;margin-bottom:20px}
+.opt{color:white;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:6px;background:linear-gradient(130deg,var(--c),#170d3444),var(--c);box-shadow:0 5px var(--s);animation:slide .32s both;overflow-wrap:anywhere;min-height:90px;padding:12px;min-width:0;font-size:clamp(16px,4vw,19px)}
+.opt b{font-size:13px;background:#16083849;border-radius:8px;padding:3px 7px}
+@keyframes slide{from{opacity:0;transform:translateY(12px)}}
+.opt.dim{filter:saturate(.35) brightness(.65)}.opt.pick{outline:3px solid #ffeb8c}.opt.good{outline:4px solid #79ffab}.opt.bad{outline:3px solid #ff7186}
+.podium{display:flex;align-items:end;justify-content:center;gap:6px;margin-top:22px}.ped{width:31%;border-radius:13px 13px 0 0;background:linear-gradient(#ada4da,#56458c);padding:10px 3px;overflow-wrap:anywhere;animation:slide .7s both}.ped:first-child{order:2;background:linear-gradient(#ffe584,#ef8a21);color:#3a1836}.ped:nth-child(3){order:3;background:linear-gradient(#bf7757,#7b3949)}
+#fx{pointer-events:none;position:fixed;inset:0;width:100%;height:100%;z-index:4}
+#net{background:#971c45;position:sticky;top:0;z-index:5}
+@media(max-width:640px){.drape{width:7px;border-width:2px}.box{padding:13px}main{width:92%}.goat{width:144px}}
+</style>
+<div class="stage"><div class="drape"></div><div class="drape r"></div></div><canvas id="fx"></canvas><div id="net"></div>
+<main><header>★ KVÍZPARTI <button class="small" id="sound">Hang bekapcsolva</button></header><div id="view"></div><div id="scores"></div><div id="foot"></div></main>
+<script>
+const $=id=>document.getElementById(id), E=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), pts=x=>String(x).replace('.',',')
+function goat(m=''){
+return `<svg class="goat ${m}" viewBox="0 0 180 158" aria-label="Kecske Karcsi">
+<g stroke="#331739" stroke-width="4" stroke-linejoin="round"><path fill="#239daf" d="M37 155 Q40 116 90 116T143 155Z"/><path fill="#fff3ca" d="M64 120L90 155 116 120"/>
+${[0,1].map(i=>`<g transform="translate(${180*i} 0) scale(${1-2*i} 1)"><path fill="#edb562" d="M58 48 Q34 36 50 5 Q52 25 77 32Z"/><path fill="#fff0c8" d="M54 57Q31 36 5 54Q26 94 55 74"/><path fill="#fd9488" stroke="none" d="M47 61Q33 49 16 56Q33 75 47 67"/></g>`).join('')}
+<path fill="#fff4d8" d="M47 81 Q32 27 81 30L76 16 98 27 113 20 110 33Q148 41 130 87L118 109 98 119 90 135 81 118 63 110Z"/>
+<g class="eyes" fill="#331739"><ellipse cx="70" cy="69" rx="6" ry="10"/><ellipse cx="110" cy="69" rx="6" ry="10"/></g>
+<path fill="#ffb5a1" d="M57 99C55 75 125 75 123 99 S57 124 57 99Z"/>
+<path stroke-linecap="round" fill="none" d="M77 92l3 2M103 92l-3 2M81 104q9 ${m=='sad'?-8:10} 18 0"/>
+<path fill="#ff4156" d="M90 137L68 127V148L90 139 112 148V127Z"/>
+${m=='win'?'<path fill="#1a183c" d="M48 58H132L122 78H99L90 64 81 78H58Z"/><path stroke="white" d="M61 69l7-7M103 69l7-7"/>':m=='sad'?'<path fill="#63daff" d="M55 76q-16 21 0 21T55 76Z"/>':''}
+</g></svg>`}
+let ctx,muted=false
+function unlock(){
+ try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume()}catch(e){}
+}
+$('sound').onclick=()=>{unlock();muted=!muted;$('sound').textContent=muted?'Némítva':'Hang bekapcsolva';if(!muted)bleat(true)}
+function beep(hz,len=.1,delay=0,to=hz,noise=false){
+ if(!ctx||muted)return
+ let t=ctx.currentTime+delay,g=ctx.createGain(),o
+ if(noise){
+ o=ctx.createBufferSource();let b=ctx.createBuffer(1,Math.floor(ctx.sampleRate*len),ctx.sampleRate),v=b.getChannelData(0)
+ for(let i=0;i<v.length;i++)v[i]=Math.random()*2-1;o.buffer=b
+ }else{o=ctx.createOscillator();o.type='triangle';o.frequency.value=hz;o.frequency.linearRampToValueAtTime(to,t+len)}
+ g.gain.setValueAtTime(noise ? .045 : .13,t);g.gain.exponentialRampToValueAtTime(.001,t+len)
+ o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+len)
+}
+function bleat(ok){for(let i=0;i<7;i++)beep((ok?260:190)+i*(ok?14:-10),.12,i*.058,ok?440:100)}
+function party(){
+ for(let i=0;i<190;i++)beep(0,.09,Math.random()*3,0,true)
+ const c=$('fx'),p=c.getContext('2d'),w=c.width=innerWidth,h=c.height=innerHeight
+ let sparks=[],start=performance.now(),next=0
+ function frame(t){
+ p.clearRect(0,0,w,h);if(state.phase!='end'||t-start>5500)return
+ if(t-start>=next&&next<4050){
+ next+=450;beep(0,.4,0,0,true)
+ let x=w*Math.random(),y=h*Math.random()*.55,color='hsl('+Math.random()*360+',100%,75%)'
+ for(let i=0;i<60;i++){let a=Math.random()*6.28,r=Math.random()*4+1;sparks.push({x,y,v:r*Math.cos(a),u:r*Math.sin(a),color,l:65})}}
+ sparks=sparks.filter(s=>s.l-->0)
+ for(let s of sparks){s.x+=s.v;s.y+=s.u;s.u+=.066;p.globalAlpha=s.l/65;p.fillStyle=s.color;p.fillRect(s.x,s.y,4,6)}
+ requestAnimationFrame(frame)}
+ requestAnimationFrame(frame)
+}
+function read(k){try{return localStorage.getItem('kk2'+k)||''}catch(e){return ''}}
+function save(k,v){try{localStorage.setItem('kk2'+k,v)}catch(e){}}
+let pid=read('pid'),used=JSON.parse(read('used')||'[]'),state={},key='',deadline=0,last=0,serial=0,latest=0,busy=false,pending=false
+const logo='<div class="mark"><b>KVÍZPARTI</b></div>'
+function draw(s){
+ state=s;deadline=performance.now()+s.left*1000
+ if(s.id||s.ids){used=Array.from(new Set(used.concat(s.ids||[s.id]))).slice(-2500);save('used',JSON.stringify(used))}
+ pid=s.pid||'';save('pid',pid)
+ let k=[s.phase,s.run,s.i,s.host,pid,s.ans,s.error].join('|'),v=$('view'),live=s.phase=='q',reveal=s.phase=='show'
+ if(k!=key){
+ key=k;window.scrollTo(0,0);last=0;pending=false
+ $('foot').innerHTML=pid?'<button class="small" onclick="ask(\'leave\')">Kilépés</button>':''
+ if(s.phase=='lobby'){
+ v.innerHTML=goat()+logo+(pid?
+ `<div class="box"><div class="tag">${s.host?'Te vagy a házigazda':'Játékra kész'}</div><h2>Szia, ${E(s.name)}!</h2>
+ ${s.host?`<p><label for="count">Hány kérdés legyen?</label></p><div class="row"><input id="count" style="width:28%" type="number" min="1" max="100" value="10"><button onclick="start()">Játék indítása ▶</button></div><p class="hint">1–100 kérdés • 20 mp kérdésenként</p>`:'A házigazda indítja a játékot.'}
+ <p class="gold">${E(s.error)}</p></div>
+ <details><summary>Meghívás QR-kóddal</summary><img width="154" alt="Kvízparti" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJQAAACUAQAAAABdRz15AAABIklEQVR4nO2WsW0EMQwEhw/nyw6u/7Kug2UF6+AMB/Z/8OaFViJoAS6GIgWqws81j18S/GsvtarqGqaqq6rXfkoQ3ZGV3MBcjTnhbKqXfh/X1pCK+22WF9rJiedvsb/4QnMeuELonV+FAn2dBuTV+yBJEmLZSpJ46SeMjUCytfYjMZGFUPZ+EoqDJYt9voAlE0l38CFQEhxbN9QjMSYmCku+BzDd6jTueTv2GZ+JhYMSL/N9AIfrIMIzdQNfsBPiYN/QL1LkJI6v4mz5fJUVR2u/B0xTnAVH3XN/uXo6Utj23/XeBESWuKFflKBk3Pjd2Gd8QgqRA9Iy3+/5NqMhZd0yLydkmknj9byMSdUcEXN6PX+niia44HiX5eeq///kSvsEyTboaWK1638AAAAASUVORK5CYII="><br>kvizparti.onrender.com</details>`:
+ `<div class="box"><div class="tag">Kecske Karcsi bemutatja</div><h2>Ki lesz ma a bajnok?</h2>
+ <form onsubmit="event.preventDefault();join()"><p><input required id="name" autocomplete="nickname" maxlength="16" placeholder="Játékosnév" aria-label="Játékosnév"></p>
+ <button>Beszállok a játékba ▶</button></form></div>`)+
+ '<p class="hint">20 másodperc • 1 pont a jó válaszért<br>+0,5 pont a leggyorsabb helyes válaszért</p>'
+ }else if(s.phase=='load'||s.phase=='ready'){
+ v.innerHTML=goat()+logo+(s.phase=='load'?'<h2>Karcsi friss kérdéseket gyűjt…</h2><p>Hírek, sport, zene, évfordulók</p>':'<h2>Vigyázz, kész…</h2><b class="gold" style="font-size:98px" id="ready"></b>')
+ }else if(live||reveal){
+ let ok=s.ans===s.a
+ v.innerHTML=`<div class="box"><div class="row"><div class="tag">${E(s.cat)}</div><b>${s.i+1} / ${s.total}</b>${live?'<div class="clock" id="clock"><b id="num"></b></div>':'<b class="gold">Megoldás</b>'}</div>
+ ${live?'<div class="track"><i id="bar"></i></div>':''}<h2>${E(s.q)}</h2></div>
+ <div class="answers">${s.o.map((o,i)=>`<button style="--c:${['#ca2558','#205fd3','#08756b','#9140c7'][i]};--s:${['#81103b','#153688','#004d49','#4f1d83'][i]};animation-delay:${i*.04}s" class="opt ${reveal&&s.a==i?'good':s.ans===i?(live?'pick':'bad'):reveal||s.ans!=null?'dim':''}" onclick="vote(${i})" ${!pid||reveal||s.ans!=null?'disabled':''}><b>${['▲ A','◆ B','● C','■ D'][i]} ${reveal&&s.a==i?'✓':s.ans===i?'• tipped':''}</b>${E(o)}</button>`).join('')}</div>
+ ${live?`<div class="gold"><strong>${!pid?'A következő játékba tudsz beszállni.':s.ans!=null?'Várakozás a többi játé-KOS-ra.':'Melyik a helyes válasz?'}</strong><p id="answered"></p></div>`:
+ `<div class="row">${goat(!pid?'':ok?'win':'sad')}<div style="flex:1"><b class="gold">${!pid?'Megoldás':ok?(s.gain==1.5?'Te voltál a leggyorsabb! +1,5 pont':'Helyes! +1 pont'):s.ans==null?'Lejárt az idő!':'Ez most mellément!'}</b><h2>${E(s.o[s.a])}</h2><a href="${E(s.url)}" target="_blank" rel="noopener noreferrer">${E(s.src)}</a></div></div>`}`
+ if(reveal&&pid)bleat(ok)
+ }else if(s.phase=='end'){
+ let winners=s.top.filter(x=>x[1]==s.top[0][1])
+ v.innerHTML=goat('win')+'<div class="tag">★ '+(winners.length>1?'Holtverseny':'A bajnok')+' ★</div><h1 style="overflow-wrap:anywhere" class="gold">'+winners.map(x=>E(x[0].toLocaleUpperCase('hu'))).join(' • ')+'</h1><div class="podium">'+s.top.slice(0,3).map(([name,n],i)=>`<div class="ped" style="min-height:${140-22*s.top.findIndex(x=>x[1]==n)}px"><h2>${s.top.findIndex(x=>x[1]==n)+1}.</h2><b>${E(name)}</b><br>${pts(n)} pont</div>`).join('')+'</div><p>'+(s.host?'<button onclick="ask(\'reset\')">Új játék</button>':'Várjuk a házigazdát…')+'</p>'
+ party()
+ }
+ }
+ if($('answered'))$('answered').textContent=s.answered+' / '+s.top.length+' válasz érkezett'
+ $('scores').innerHTML=s.top.length?`<div class="box"><div class="tag">Játékosok • ${s.top.length}</div>${s.top.map(([name,n,g],i)=>`<div class="line"><b>${s.top.findIndex(x=>x[1]==n)+1}.</b><span>${E(name)}${name===s.name?' (te)':''}</span>${reveal&&g?'<small>+'+pts(g)+'</small>':''}<strong>${pts(n)} pont</strong></div>`).join('')}</div>`:''
+ timer()
+}
+function timer(){
+ let left=Math.max(0,(deadline-performance.now())/1000),n=Math.ceil(left)
+ if($('ready'))$('ready').textContent=Math.min(3,n)||'Rajt!'
+ if(!$('num'))return
+ $('num').textContent=n
+ let color=n<=5?'#ff5367':'#6ffbd7'
+ $('clock').style.background='conic-gradient('+color+' '+left*5+'%,#ffffff20 0)'
+ $('bar').style.cssText='width:'+left*5+'%;background:'+color
+ if(n!=last&&n<=5&&n>0)beep(900)
+ last=n
+}
+setInterval(timer,60)
+function join(){unlock();ask('join',{name:$('name').value})}
+function start(){unlock();let c=$('count');if(c.value&&c.reportValidity())ask('start',{n:+c.value,used})}
+function vote(k){if(pending||state.ans!=null)return;pending=true;unlock();ask('answer',{run:state.run,i:state.i,k})}
+async function ask(action='poll',data={}){
+ if(action=='poll'&&busy)return
+ let id=++serial;busy=true
+ let controller=typeof AbortController=='function'?new AbortController():null,timeout=setTimeout(()=>controller&&controller.abort(),6000)
+ try{
+ let r=await fetch('/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pid,action,...data}),signal:controller?controller.signal:undefined})
+ let s=await r.json()
+ if(id<latest)return
+ latest=id;$('net').textContent=''
+ if(!s.phase){alert(s.error);return}
+ draw(s)
+ }catch(e){pending=false;$('net').textContent='Kapcsolódás újra…';console.error(e)}
+ finally{clearTimeout(timeout);if(id==serial)busy=false}
+}
+ask();setInterval(()=>ask(),450)
+</script></html>'''
+if __name__=='__main__':
+    ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),Handler).serve_forever()
