@@ -182,12 +182,12 @@ def tick(t):
     if phase=='load' and t>=G['end']:
         reset()
         G['error']='A források nem válaszoltak időben. Próbáld újra!'
-    elif phase in ('ready','show') and t>=G['end']:
+    elif phase in ('ready','show') and (t>=G['end'] or (phase=='show' and all(p.get('skip') for p in players.values()))):
         if phase=='show':G['i']+=1
         if G['i']==len(G['qs']):
             G.update(phase='end',end=0)
             return
-        for p in players.values():p.update(ans=None,gain=0)
+        for p in players.values():p.update(ans=None,gain=0,skip=False)
         G.update(phase='q',end=t+20)
         seen.add(G['qs'][G['i']]['id'])
     elif phase=='q' and (t>=G['end'] or all(p['ans']!=None for p in players.values())):
@@ -195,7 +195,9 @@ def tick(t):
         for p in good:p['gain']=1
         if good:min(good,key=lambda p:p['at'])['gain']=1.5
         for p in good:p['score']+=p['gain']
-        G.update(phase='show',end=t+6)
+        for p in players.values():
+            p['skip']=p['ans'] is not None and t-p['at']>=0.35
+        G.update(phase='show',end=t+1.85)
 
 def play(d):
     t=now()
@@ -226,6 +228,9 @@ def play(d):
     if action=='answer' and p and G['phase']=='q' and d.get('run')==G['run'] and d.get('i')==G['i'] and p['ans']==None and type(d.get('k')) is int and 0<=d['k']<4:
         p.update(ans=d['k'],at=t)
         tick(t)
+    if action=='next' and p and G['phase']=='show' and d.get('run')==G['run'] and d.get('i')==G['i']:
+        p['skip']=True
+        tick(t)
     phase=G['phase']
     s=dict(phase=phase,host=host,run=G['run'],i=G['i'],total=len(G['qs']),left=max(0,G['end']-t),error=G['error'],
            top=sorted([[x['name'],x['score'],x['gain']] for x in players.values()],key=lambda row:-row[1]))
@@ -233,7 +238,11 @@ def play(d):
     if phase in ('q','show'):
         q=G['qs'][G['i']]
         s.update(q=q['q'],cat=q['cat'],o=q['o'],answered=sum(x['ans']!=None for x in players.values()))
-        if phase=='show':s.update(q)
+        if phase=='show' or (p and p['ans'] is not None):
+            s.update(q)
+            if p and phase=='q':
+                s['gain']=0 if p['ans']!=q['a'] else (1 if any(x['ans']==q['a'] and x['at']<p['at'] for x in players.values()) else 1.5)
+            if p and phase=='show':s['skip']=bool(p.get('skip'))
     if phase=='end':s['ids']=[x['id'] for x in G['qs']]
     return s
 
@@ -309,9 +318,97 @@ header{font-size:clamp(11px,3vw,16px)}header .small{padding:7px 9px;font-size:12
 .win,.sad{animation:none;transform:none}.win .goat{animation:hop .65s infinite alternate}.win .bubble{background:#42ff9b}.sad .bubble{background:#ffb1ba}
 .row .karcsi,.compact .karcsi{width:46%;margin:0 auto}.row .goat,.compact .goat{width:92px}.row .bubble,.compact .bubble{font-size:14px;padding:7px 3px}
 .compact .karcsi{width:210px}.row a{overflow-wrap:anywhere}
+body{overscroll-behavior:none}
+main{width:min(94%,560px);margin:auto;height:100vh;height:100dvh;padding:max(5px,env(safe-area-inset-top)) 0 max(6px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+header{flex:none;padding:0;gap:4px;letter-spacing:.5px}
+header .row{gap:4px}header .small,.small{min-height:32px;padding:5px 8px;font-size:12px}
+#view{min-height:0;overflow:auto;scrollbar-width:thin;padding:4px 3px 6px;flex:0 1 auto;margin:auto 0}
+#view>*:first-child{margin-top:0}
+#scores{min-width:0}#foot:empty,#scores:empty{display:none}
+#foot{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#foot .small{flex-shrink:0}
+#scores .strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;align-items:center;padding:1px 0}
+.chip{display:flex;align-items:center;gap:6px;flex:none;border:1px solid #ffffff29;background:#231b46;border-radius:12px;padding:7px 10px;font-size:13px}
+.chip b{color:#ffdc76}.me{border-color:#a88bee;background:#42316c}
+#board{position:fixed;inset:0;z-index:8;background:#100829dc;display:grid;place-items:center;padding:14px}
+#board[hidden]{display:none}
+#board .box{width:min(100%,460px);max-height:88vh;overflow:auto;background:#291e50}
+#board .row{position:sticky;top:0;background:#291e50;padding-bottom:5px}
+.box{padding:12px;margin:6px 0;border-radius:18px}
+h1,h2,p{margin:5px 0}h2{font-size:clamp(17px,4.7vw,23px)}
+.hint,small{font-size:13px}button,input{padding:10px 12px;min-height:44px}
+.mark{padding:6px;border-width:2px;margin:4px auto 10px;transform:rotate(-2deg)}
+.mark b{font-size:clamp(30px,8vw,48px)}
+.karcsi{margin:3px auto 8px;max-width:245px;padding-bottom:6px}
+.karcsi:before{height:15px;margin-bottom:3px}
+.karcsi .goat{width:clamp(78px,17vh,142px)}
+.bubble{margin:4px 0 0;padding:6px;font-size:15px}
+details{font-size:13px}summary{cursor:pointer}details img{max-width:100%}
+.clock{width:44px;height:44px;padding:3px}.clock b{font-size:20px}
+.track{margin:7px 0;height:5px}.answers{gap:11px 9px;margin:10px 0 13px}
+.opt{min-height:clamp(68px,12vh,102px);padding:9px;justify-content:center;gap:4px;font-size:clamp(15px,4.5vw,19px);line-height:1.2}
+.opt b{padding:2px 6px;font-size:12px}.opt.pick{outline:2px solid #ffe478}
+.view-result{padding:8px 10px;text-align:left;flex:1;min-width:0}
+.view-result h2{color:#79ffbe;font-size:clamp(18px,5vw,24px)}
+.view-result a{font-size:12px}
+.feedback{margin:8px 0;background:#201844;border:1px solid #9a7deb66;border-radius:18px;overflow:hidden}
+.feedback .karcsi{width:41%;max-width:180px;border-radius:15px;margin:0;box-shadow:none}
+.feedback .goat{width:clamp(76px,15vh,114px)}.feedback .bubble{font-size:13px}
+#wait{font-size:14px;margin:6px 0}#answered{font-size:13px;color:#dacfff}
+#next{padding:9px;margin-top:3px;min-height:40px}
+.podium{margin-top:10px}.ped{font-size:14px;padding:6px 3px;min-height:68px!important}
+.ped:first-child{min-height:88px!important}.ped:nth-child(2){min-height:78px!important}
+h1{font-size:clamp(21px,5vw,32px)}
+body[data-page=lobby] .karcsi .goat,body[data-page=ready] .karcsi .goat{animation:arrival .95s cubic-bezier(.27,.75,.32,1) both,bob 2s .95s infinite}
+@keyframes arrival{0%{transform:translate(-80%,95%) rotate(-40deg)}36%{transform:translate(8%,-10%) rotate(16deg)}55%{transform:scale(1.15,.82) translateY(10%)}78%{transform:translateY(-8%) rotate(-9deg)}100%{transform:none}}
+.karcsi.welcome .goat{animation:salute .84s both!important}
+@keyframes salute{0%,100%{transform:none}25%{transform:rotate(-16deg) translateY(-9px)}55%{transform:rotate(12deg) scale(1.1)}80%{transform:rotate(-5deg)}}
+.karcsi.welcome .eyes{animation:blink .7s both}
+body[data-page=lobby] .karcsi{cursor:pointer}
+body[data-page=q] #sound,body[data-page=show] #sound{display:none}
+@media(max-height:680px){
+ main{gap:4px}#view .karcsi .goat{width:80px}.karcsi:before{height:11px}.bubble{font-size:14px}
+ .mark b{font-size:27px}.box{padding:9px}.hint{font-size:12px}.line{padding:6px}
+ h2{font-size:17px}.tag{font-size:11px}.chip{padding:5px 8px}.opt{padding:7px;min-height:65px}
+ body[data-page=lobby] .box .tag{display:none}body[data-page=end] .karcsi{display:none}
+}
+@media(max-width:350px){
+ header{font-size:11px}header .small{padding:4px 6px;font-size:11px}
+ .opt{font-size:14px}.feedback .bubble{font-size:12px}.feedback{gap:2px}
+}
+@media(max-height:500px){
+ main{gap:3px;max-width:760px;padding:3px 0}
+ .mark,.hint,body[data-page=lobby] .box h2,body[data-page=ready] .karcsi,body[data-page=load] .karcsi{display:none}
+ .clock{width:32px;height:32px}.clock b{font-size:15px}#view .box{margin:0 0 4px;padding:5px 8px}
+ .track{height:3px;margin:3px 0}h2{margin:2px 0;font-size:16px}
+ .answers{gap:8px;margin:5px 0 8px}.opt{flex-direction:row;align-items:center;justify-content:flex-start;min-height:44px;padding:6px;font-size:14px}
+ #view .feedback .karcsi .goat{width:52px}.feedback{margin:4px 0}.feedback .karcsi:before{display:none}
+ .feedback .bubble{margin:0;padding:2px}.view-result{padding:3px}
+ #next{min-height:32px;padding:4px;font-size:14px}
+ #answered,#wait{margin:2px 0;font-size:12px}
+ .ped,.ped:first-child,.ped:nth-child(2){min-height:0!important}
+}
+@media(max-height:500px) and (orientation:landscape){
+ main{width:95%}#view{padding-top:0}body[data-page=lobby] #view{display:grid;grid-template-columns:35% 1fr;gap:8px;align-items:center}
+ body[data-page=lobby] .karcsi{grid-row:span 2;width:100%;margin:0}
+ body[data-page=lobby] .box{margin:0;padding:6px}
+ body[data-page=lobby] .box p{margin:4px 0}
+ .drape{width:5px}
+ #foot{position:relative}#scores{margin-right:186px;min-height:32px}
+ #scores:not(:empty)+#foot{margin-top:-35px;align-self:flex-end}
+ .chip{font-size:12px}.tag{font-size:10px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+#scores .strip{overflow:visible;cursor:pointer}
+.chip{min-width:0;flex:1 1 0;justify-content:space-between;font-size:12px;padding:6px 8px;gap:4px}
+.chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip b{white-space:nowrap}
+#board .line span{min-width:0}
+@media(max-height:500px) and (orientation:landscape){#scores{margin-right:196px}}
+@media(max-width:350px){.view-result h2{font-size:16px}.view-result{font-size:14px;padding:6px 5px}}
 </style>
 <div class="stage"><div class="drape"></div><div class="drape r"></div></div><canvas id="fx"></canvas><div id="net"></div>
-<main><header>★ KVÍZPARTI <div class="row"><button class="small" id="sound">♪ Finálépróba</button><button class="small" id="mute">Némítás</button></div></header><div id="view"></div><div id="scores"></div><div id="foot"></div></main>
+<main><header>★ KVÍZPARTI <div class="row"><button class="small" id="sound">♪ Finálépróba</button><button class="small" id="mute">Némítás</button></div></header><div id="view"></div><div id="scores"></div><div id="foot"></div></main><div id="board" hidden><div class="box"><div class="row"><b class="gold">Pontállás</b><button class="small" onclick="toggleBoard()">Bezárás ×</button></div><div id="all"></div></div></div>
 <script>
 const $=id=>document.getElementById(id), E=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), pts=x=>String(x).replace('.',',')
 function goat(m='',msg=''){
@@ -355,7 +452,7 @@ function finale(){
  if(play)play.catch(e=>{if(e.name==='AbortError')return;$('sound').textContent='Hang újra';beep(540,.25)})
 }
 $('sound').onclick=()=>{muted=false;$('mute').textContent='Némítás';finale()}
-$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'Hang be':'Némítás';if(muted){stopVoice();if(ctx)ctx.suspend()}else unlock()}
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'Hang be':'Némítás';if(muted){hello.pause();stopVoice();if(ctx)ctx.suspend()}else unlock()}
 function beep(hz,len=.1){
  if(!ctx||muted)return
  let t=ctx.currentTime,g=ctx.createGain(),o=ctx.createOscillator()
@@ -382,35 +479,60 @@ function read(k){try{return localStorage.getItem('kk2'+k)||''}catch(e){return ''
 function save(k,v){try{localStorage.setItem('kk2'+k,v)}catch(e){}}
 let pid=read('pid'),used=JSON.parse(read('used')||'[]'),state={},key='',deadline=0,last=0,serial=0,latest=0,busy=false,pending=false
 const logo='<div class="mark"><b>KVÍZPARTI</b></div>'
+const hello=new Audio('data:audio/mpeg;base64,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')
+let greeted=false
+function welcome(){
+ if(greeted||muted)return
+ greeted=true;unlock()
+ const card=document.querySelector('.karcsi')
+ if(card){card.classList.add('welcome');setTimeout(()=>card.classList.remove('welcome'),860)}
+ hello.play().catch(()=>{greeted=false})
+}
+document.addEventListener('click',e=>{
+ if(state.phase=='lobby'&&e.target.closest('.karcsi,#name,#count'))welcome()
+})
+function toggleBoard(){$('board').hidden=!$('board').hidden}
+function advance(){ask('next',{run:state.run,i:state.i})}
 function draw(s){
  state=s;deadline=performance.now()+s.left*1000
  if(s.id||s.ids){used=Array.from(new Set(used.concat(s.ids||[s.id]))).slice(-2500);save('used',JSON.stringify(used))}
  pid=s.pid||'';save('pid',pid)
- let k=[s.phase,s.run,s.i,s.host,pid,s.ans,s.error].join('|'),v=$('view'),live=s.phase=='q',reveal=s.phase=='show'
+ let k=[s.phase,s.run,s.i,s.host,pid,s.ans,s.skip,s.error].join('|'),v=$('view'),live=s.phase=='q',reveal=s.phase=='show'
  if(k!=key){
+ document.body.dataset.page=s.phase
+ $('board').hidden=true
+ v.scrollTop=0
+ if(live||reveal||s.phase=='end')hello.pause()
+ if(s.phase=='lobby'&&!pid)greeted=false
  if(s.phase!='end'){celebrated=null;stopVoice()}
  key=k;window.scrollTo(0,0);last=0;pending=false
- $('foot').innerHTML=pid?'<button class="small" onclick="ask(\'leave\')">Kilépés</button>':''
+ $('foot').innerHTML=pid?'<button class="small" onclick="toggleBoard()">Pontállás</button><button class="small" onclick="ask(\'leave\')">Kilépés</button>':''
  if(s.phase=='lobby'){
- v.innerHTML=goat('',pid?'Meee-het a játék?':'Meee-gérkeztél! Hogy hívnak?')+logo+(pid?
+ v.innerHTML=goat('',pid?'Meee-het a játék?':'Szia! Koppints rám!')+logo+(pid?
  `<div class="box"><div class="tag">${s.host?'Te vagy a házigazda':'Játékra kész'}</div><h2>Szia, ${E(s.name)}!</h2>
  ${s.host?`<p><label for="count">Hány kérdés legyen?</label></p><div class="row"><input id="count" style="width:28%" type="number" min="1" max="100" value="10"><button onclick="start()">Játék indítása ▶</button></div><p class="hint">1–100 kérdés • 20 mp kérdésenként</p>`:'A házigazda indítja a játékot.'}
  <p class="gold">${E(s.error)}</p>${s.error?'<button class="small" onclick="start(true)">Játék korábbi kérdésekkel is</button>':''}</div>
  <details><summary>Meghívás QR-kóddal</summary><img width="154" alt="Kvízparti" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJQAAACUAQAAAABdRz15AAABIklEQVR4nO2WsW0EMQwEhw/nyw6u/7Kug2UF6+AMB/Z/8OaFViJoAS6GIgWqws81j18S/GsvtarqGqaqq6rXfkoQ3ZGV3MBcjTnhbKqXfh/X1pCK+22WF9rJiedvsb/4QnMeuELonV+FAn2dBuTV+yBJEmLZSpJ46SeMjUCytfYjMZGFUPZ+EoqDJYt9voAlE0l38CFQEhxbN9QjMSYmCku+BzDd6jTueTv2GZ+JhYMSL/N9AIfrIMIzdQNfsBPiYN/QL1LkJI6v4mz5fJUVR2u/B0xTnAVH3XN/uXo6Utj23/XeBESWuKFflKBk3Pjd2Gd8QgqRA9Iy3+/5NqMhZd0yLydkmknj9byMSdUcEXN6PX+niia44HiX5eeq///kSvsEyTboaWK1638AAAAASUVORK5CYII="><br>kvizparti.onrender.com</details>`:
- `<div class="box"><div class="tag">Kecske Karcsi bemutatja</div><h2>Ki lesz ma a bajnok?</h2>
+ `<div class="box"><div class="tag">Kecske Karcsi bemutatja</div><h2>Hogy hívnak?</h2>
  <form onsubmit="event.preventDefault();join()"><p><input required id="name" autocomplete="nickname" maxlength="16" placeholder="Játékosnév" aria-label="Játékosnév"></p>
  <button>Beszállok a játékba ▶</button></form></div>`)+
  '<p class="hint">20 másodperc • 1 pont a jó válaszért<br>+0,5 pont a leggyorsabb helyes válaszért</p>'
  }else if(s.phase=='load'||s.phase=='ready'){
  v.innerHTML=goat('','Meee-het? Indul a móka!')+logo+(s.phase=='load'?'<h2>Karcsi friss kérdéseket gyűjt…</h2><p>Állatok, sport, zene, irodalom</p>':'<h2>Vigyázz, kész…</h2><b class="gold" style="font-size:98px" id="ready"></b>')
  }else if(live||reveal){
- let ok=s.ans===s.a
+ let ok=s.ans===s.a,feedback=reveal||s.ans!=null
+ let info= !pid?'Megoldás':ok?(s.gain===1.5?'Leggyorsabb! +1,5 pont':'Helyes! +1 pont'):s.ans==null?'Lejárt az idő!':'Hibás válasz • 0 pont'
  v.innerHTML=`<div class="box"><div class="row"><div class="tag">${E(s.cat)}</div><b>${s.i+1} / ${s.total}</b>${live?'<div class="clock" id="clock"><b id="num"></b></div>':'<b class="gold">Megoldás</b>'}</div>
- ${live?'<div class="track"><i id="bar"></i></div>':''}<h2>${E(s.q)}</h2></div>
- <div class="answers">${s.o.map((o,i)=>`<button style="--c:${['#ca2558','#205fd3','#08756b','#9140c7'][i]};--s:${['#81103b','#153688','#004d49','#4f1d83'][i]};animation-delay:${i*.04}s" class="opt ${reveal&&s.a==i?'good':s.ans===i?(live?'pick':'bad'):reveal||s.ans!=null?'dim':''}" onclick="vote(${i})" ${!pid||reveal||s.ans!=null?'disabled':''}><b>${['▲ A','◆ B','● C','■ D'][i]} ${reveal&&s.a==i?'✓':s.ans===i?'• tipped':''}</b>${E(o)}</button>`).join('')}</div>
- ${live?`<div class="gold">${s.ans!=null?'<div class="compact">'+goat('','Meee-gvan a tipped!')+'</div>':''}<strong>${!pid?'A következő játékba tudsz beszállni.':s.ans!=null?'Várakozás a többi játé-KOS-ra.':'Melyik a helyes válasz?'}</strong><p id="answered"></p></div>`:
- `<div class="row">${goat(!pid?'':ok?'win':'sad',!pid?'':ok?'Meee-sés! Talált!':s.ans==null?'Meee-gszólalt az óra!':'Meee-llé ment…')}<div style="flex:1"><b class="gold">${!pid?'Megoldás':ok?(s.gain==1.5?'Te voltál a leggyorsabb! +1,5 pont':'Helyes! +1 pont'):s.ans==null?'Lejárt az idő!':'Most 0 pont'}</b><h2>${E(s.o[s.a])}</h2><a href="${E(s.url)}" target="_blank" rel="noopener noreferrer">${E(s.src)}</a></div></div>`}`
- 
+ ${live?'<div class="track"><i id="bar"></i></div>':''}<h2>${E(s.q)}</h2></div>`
+ if(!feedback){
+ v.innerHTML+=`<div class="answers">${s.o.map((o,i)=>`<button style="--c:${['#ca2558','#205fd3','#08756b','#9140c7'][i]};--s:${['#81103b','#153688','#004d49','#4f1d83'][i]};animation-delay:${i*.02}s" class="opt" onclick="vote(${i})" ${!pid?'disabled':''}><b>${['▲ A','◆ B','● C','■ D'][i]}</b><span>${E(o)}</span></button>`).join('')}</div>
+ ${!pid?'<small>A következő játékba tudsz beszállni.</small>':''}<div id="answered"></div>`
+ }else{
+ v.innerHTML+=`<div class="feedback row" role="status">${goat(!pid?'':ok?'win':'sad',!pid?'':ok?'Meee-sés! Talált!':s.ans==null?'Idő van!':'Meee-llé ment…')}<div class="view-result"><b class="gold">${info}</b>
+ ${!ok&&s.ans!=null?'<p>Tipped: <s>'+E(s.o[s.ans])+'</s></p>':''}
+ <h2>✓ ${E(s.o[s.a])}</h2><a href="${E(s.url)}" target="_blank" rel="noopener noreferrer">${E(s.src)}</a></div></div>
+ ${live?'<div id="wait" class="gold">Várakozás a többi játé-KOS-ra.</div><div id="answered"></div>':pid&&!s.skip?'<button id="next" onclick="advance()">'+(s.i+1==s.total?'Eredményhirdetés':'Következő kérdés')+' ▶</button>':'<small>Mindjárt folytatjuk…</small>'}`
+ }
  }else if(s.phase=='end'){
  let winners=s.top.filter(x=>x[1]==s.top[0][1])
  if(celebrated!==s.run){celebrated=s.run;finale()}v.innerHTML=goat('win','Meee-kkora parti volt!')+'<div class="tag">★ '+(winners.length>1?'Holtverseny':'A bajnok')+' ★</div><h1 style="overflow-wrap:anywhere" class="gold">'+winners.map(x=>E(x[0].toLocaleUpperCase('hu'))).join(' • ')+'</h1><div class="podium">'+s.top.slice(0,3).map(([name,n],i)=>`<div class="ped" style="min-height:${140-22*s.top.findIndex(x=>x[1]==n)}px"><h2>${s.top.findIndex(x=>x[1]==n)+1}.</h2><b>${E(name)}</b><br>${pts(n)} pont</div>`).join('')+'</div><p>'+(s.host?'<button onclick="ask(\'reset\')">Új játék</button>':'Várjuk a házigazdát…')+'</p>'
@@ -418,7 +540,17 @@ function draw(s){
  }
  }
  if($('answered'))$('answered').textContent=s.answered+' / '+s.top.length+' válasz érkezett'
- $('scores').innerHTML=s.top.length?`<div class="box"><div class="tag">Játékosok • ${s.top.length}</div>${s.top.map(([name,n,g],i)=>`<div class="line"><b>${s.top.findIndex(x=>x[1]==n)+1}.</b><span>${E(name)}${name===s.name?' (te)':''}</span>${reveal&&g?'<small>+'+pts(g)+'</small>':''}<strong>${pts(n)} pont</strong></div>`).join('')}</div>`:''
+ let limit=innerWidth<380||innerHeight<501?2:3
+ let shown=s.top.slice(0,limit)
+ let me=s.top.find(x=>x[0]==s.name)
+ if(me&&!shown.includes(me))shown[limit-1]=me
+ let chips=shown.map(([name,n])=>`<span class="chip ${name===s.name?'me':''}"><span>${E(name)}</span><b>${pts(n)} pont</b></span>`).join('')
+ let strip=s.top.length?`<div class="strip" onclick="toggleBoard()">${chips}</div>`:''
+ if($('scores').dataset.last!==strip){
+ $('scores').dataset.last=strip;$('scores').innerHTML=strip
+ }
+ if($('foot').firstElementChild&&pid)$('foot').firstElementChild.textContent='Pontállás ('+s.top.length+')'
+ $('all').innerHTML=s.top.map(([name,n,g])=>`<div class="line"><b>${s.top.findIndex(x=>x[1]==n)+1}.</b><span>${E(name)}${name===s.name?' (te)':''}</span>${reveal&&g?'<small>+'+pts(g)+'</small>':''}<strong>${pts(n)} pont</strong></div>`).join('')
  timer()
 }
 function timer(){
@@ -429,13 +561,13 @@ function timer(){
  let color=n<=5?'#ff5367':'#6ffbd7'
  $('clock').style.background='conic-gradient('+color+' '+left*5+'%,#ffffff20 0)'
  $('bar').style.cssText='width:'+left*5+'%;background:'+color
- if(n!=last&&n<=5&&n>0)beep(900)
+ if(state.ans==null&&n!=last&&n<=5&&n>0)beep(900)
  last=n
 }
 setInterval(timer,60)
-function join(){stopVoice();if(!muted)unlock();ask('join',{name:$('name').value})}
-function start(again=false){stopVoice();if(!muted)unlock();let c=$('count');if(c.value&&c.reportValidity()){if(again){used=[];save('used','[]')}ask('start',{n:+c.value,used,again})}}
-function vote(k){if(pending||state.ans!=null)return;pending=true;if(!muted)unlock();ask('answer',{run:state.run,i:state.i,k})}
+function join(){stopVoice();welcome();if(!muted)unlock();ask('join',{name:$('name').value})}
+function start(again=false){stopVoice();welcome();if(!muted)unlock();let c=$('count');if(c.value&&c.reportValidity()){if(again){used=[];save('used','[]')}ask('start',{n:+c.value,used,again})}}
+function vote(k){if(pending||state.ans!=null)return;pending=true;document.querySelectorAll('.opt')[k].classList.add('pick');if(!muted)unlock();ask('answer',{run:state.run,i:state.i,k})}
 async function ask(action='poll',data={}){
  if(action=='poll'&&busy)return
  let id=++serial;busy=true
@@ -447,10 +579,10 @@ async function ask(action='poll',data={}){
  latest=id;$('net').textContent=''
  if(!s.phase){alert(s.error);return}
  draw(s)
- }catch(e){pending=false;$('net').textContent='Kapcsolódás újra…';console.error(e)}
+ }catch(e){pending=false;document.querySelectorAll('.opt').forEach(el=>el.classList.remove('pick'));$('net').textContent='Kapcsolódás újra…';console.error(e)}
  finally{clearTimeout(timeout);if(id==serial)busy=false}
 }
-ask();setInterval(()=>ask(),450)
+ask();setInterval(()=>ask(),330)
 </script></html>'''
 if __name__=='__main__':
     ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),Handler).serve_forever()
