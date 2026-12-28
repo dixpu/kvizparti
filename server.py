@@ -7,151 +7,575 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
 def get(url):
     with urlopen(Request(url,headers={'User-Agent':'Kvizparti/2.0 (+https://kvizparti.onrender.com)'}),timeout=10) as r:
-        return r.read(3000000)
+        raw=r.read(3000001)
+        if len(raw)>3000000:raise ValueError('Túl nagy forrás')
+        return raw
 
-def make(cat,q,answer,others,src,url,key):
-    if not url.startswith('https://'): return
-    opts=list(dict.fromkeys([answer]+list(others)))[:4]
-    if len({o.casefold() for o in opts})!=4 or max(map(len,opts))>52 or min(map(len,opts))<1:return
-    random.shuffle(opts)
-    return dict(cat=cat,q=q,o=opts,a=opts.index(answer),src=src,url=url,
-                id=hashlib.sha256(key.casefold().encode()).hexdigest()[:20])
+# Egy partihoz egyetlen friss lekérés forrásonként. Csak az adott játék
+# kap kérdéseket, a következő körhöz kizárólag azonosítók maradnak meg.
+from collections import Counter, defaultdict
+from itertools import combinations
 
-# Csak a forrásban is megtalált fogalmakból készítünk feladványt.
-# Nincs kész kérdéssor. A címszavak a közismert fogalmakra szűkítik a találatokat.
-animals={
-'Madarak':'gólya sas fecske veréb rigó strucc papagáj tyúk galamb bagoly pingvin harkály hattyú kacsa',
-'Emlősök':'kutya macska ló szarvasmarha delfin denevér róka medve oroszlán elefánt tigris zsiráf kenguru sündisznó zebra',
-'Rovarok':'hangya méh szúnyog légy tücsök sáska darázs szitakötő lepke bolha',
-'Hüllők':'krokodil teknős gyík kígyó kaméleon aligátor gekkó vipera',
-'Halak':'ponty csuka harcsa pisztráng lazac hering süllő tonhal cápa angolna'}
-instruments={'Fúvós hangszerek':'fuvola trombita klarinét furulya szaxofon fagott oboa harsona tuba kürt',
-'Vonós hangszerek':'hegedű cselló brácsa nagybőgő',
-'Ütőhangszerek':'dob cintányér triangulum xilofon üstdob gong kasztanyetta'}
-continents={'Európa':'Franciaország Németország Olaszország Svédország Spanyolország Portugália Görögország Lengyelország Ausztria Magyarország Finnország Norvégia',
-'Ázsia':'Kína Japán India Thaiföld Mongólia Vietnám Nepál Dél-Korea',
-'Afrika':'Kenya Marokkó Tunézia Nigéria Etiópia Madagaszkár Tanzánia Algéria',
-'Dél-Amerika':'Brazília Argentína Chile Peru Uruguay Kolumbia Venezuela'}
-sports={'Labdarúgás':'leshelyzet|szögletrúgás|tizenegyes|Aranycsapat',
-'Kosárlabda':'zsákolás|NBA|palánk és a gyűrű|hárompontos dobás',
-'Kézilabda':'hétméteres',
-'Tenisz':'Wimbledon|Roland Garros|Davis-kupa|Australian Open'}
-authors={'Petőfi Sándor':'János vitéz|Nemzeti dal|Szeptember végén|Anyám tyúkja|Füstbement terv',
-'Arany János':'Toldi|A walesi bárdok|Családi kör|Ágnes asszony',
-'Jókai Mór':'Az arany ember|A kőszívű ember fiai|Egy magyar nábob',
-'Gárdonyi Géza':'Egri csillagok|A láthatatlan ember',
-'Molnár Ferenc (író)':'A Pál utcai fiúk',
-'Móra Ferenc':'Kincskereső kisködmön'}
-authors_pool=['Petőfi Sándor','Arany János','Ady Endre','József Attila','Jókai Mór','Gárdonyi Géza','Móra Ferenc','Molnár Ferenc','Mikszáth Kálmán']
-planets='Merkúr Vénusz Föld Mars Jupiter Szaturnusz Uránusz Neptunusz'.split()
-def words(d):
-    return [w for v in d.values() for w in v.split()]
 
-def questions(page,text):
-    url='https://hu.wikipedia.org/wiki/'+quote(page.replace(' ','_'))
-    def emit(cat,prompt,a,pool,key):
-        wrong=sorted(set(pool)-{a})
-        if len(wrong)<3:return
-        return make(cat,prompt,a,random.sample(wrong,3),'Wikipédia • '+page,url,cat+key)
-    def has(w):return ' '+w.lower() in text
-    if page=='Európa országai':
-        names='Ausztria Belgium Csehország Dánia Finnország Franciaország Görögország Hollandia Horvátország Írország Lengyelország Magyarország Németország Norvégia Olaszország Portugália Románia Spanyolország Svédország Szerbia Szlovákia Ukrajna'.split()+['Egyesült Királyság']
-        capitals='Bécs Brüsszel Prága Koppenhága Helsinki Párizs Athén Amszterdam Zágráb Dublin Varsó Budapest Berlin Oslo Róma Lisszabon Bukarest Madrid Stockholm Belgrád Pozsony Kijev London'.split()
-        for country in names:
-            m=re.search(r'\b'+country.lower()+r' [a-z]{3} ([a-záéíóöőúüű]+) ',text)
-            if not m or m[1].title() not in capitals:continue
-            city=m[1].title()
-            if country!='Egyesült Királyság' and random.choice([0,1]):yield emit('Fővárosok',f'Mi {country} fővárosa?',city,capitals,country)
-            else:yield emit('Fővárosok',f'Melyik ország fővárosa {city}?',country,names,country)
-    elif page=='Magyarország vármegyéi':
-        seats='Székesfehérvár Pécs Debrecen Szeged Eger Szekszárd Kaposvár Győr Miskolc Veszprém Szolnok Tatabánya Kecskemét Szombathely Nyíregyháza'.split()
-        for county in 'Fejér Baranya Hajdú-Bihar Csongrád-Csanád Heves Tolna Somogy Győr-Moson-Sopron Borsod-Abaúj-Zemplén Veszprém Jász-Nagykun-Szolnok Komárom-Esztergom Bács-Kiskun Vas Szabolcs-Szatmár-Bereg'.split():
-            m=re.search(r'\b'+county.lower()+r' (\w+) ',text)
-            if m and m[1].title() in seats:
-                yield emit('Itthon',f'Melyik város {county} vármegye székhelye?',m[1].title(),seats,county)
-    elif page in authors:
-        who=page.split(' (')[0]
-        for book in authors[page].split('|'):
-            if has(book):
-                pool=authors_pool[:4] if who in authors_pool[:2] else authors_pool[4:]
-                yield emit('Irodalom',f'Ki írta ezt a művet?\n„{book}”',who,pool,book)
-    elif page in sports:
-        for clue in sports[page].split('|'):
-            if has(clue):
-                yield emit('Sport',f'Melyik sportághoz kapcsolódik?\n{clue}',page,list(sports)+['Röplabda','Vízilabda','Asztalitenisz'],clue)
-    elif page in continents:
-        for country in continents[page].split():
-            if has(country):yield emit('Nagyvilág',f'Melyik földrészen található {country}?',page,list(continents)+['Észak-Amerika'],country)
-    elif page in animals or page in instruments:
-        d=animals if page in animals else instruments
-        group={'Madarak':'madár','Emlősök':'emlős','Rovarok':'rovar','Halak':'hal','Hüllők':'hüllő','Vonós hangszerek':'vonós hangszer','Fúvós hangszerek':'fúvós hangszer','Ütőhangszerek':'ütőhangszer'}[page]
-        found=[w for w in d[page].split() if has(w)]
-        others=[w for w in words(d) if w not in d[page].split()]
-        for w in found:
-            yield emit('Állatvilág' if d==animals else 'Zene',f'Melyik az alábbiak közül {group}?',w.capitalize(),[o.capitalize() for o in others],page+w)
-    elif page=='Naprendszer':
-        for i,p in enumerate(planets):
-            if has(p) and i<4:
-                yield emit('Világűr',f'A Naptól számítva melyik a(z) {i+1}. bolygó?'.replace('a(z)','az' if i in (0,4) else 'a'),p,planets,p)
-        for word,answer in [('vörös bolygó','Mars'),('legnagyobb bolygó','Jupiter'),('gyűrűrendszer','Szaturnusz'),('esthajnalcsillag','Vénusz')]:
-            if has(word):yield emit('Világűr',{'vörös bolygó':'Melyik a vörös bolygó?','legnagyobb bolygó':'Melyik a Naprendszer legnagyobb bolygója?','gyűrűrendszer':'Melyik bolygó híres látványos gyűrűrendszeréről?','esthajnalcsillag':'Melyik bolygót nevezik Esthajnalcsillagnak?'}[word],answer,planets,word)
-    elif page in ('Duna','Balaton'):
-        bank={'Duna':'Budapest Bécs Pozsony Belgrád Dunaújváros Baja Vác Esztergom Mohács Szentendre Kisapostag','Balaton':'Siófok Balatonfüred Tihany Keszthely Fonyód Zamárdi Balatonalmádi'}
-        for place in bank[page].split():
-            if has(place):
-                yield emit('Vízpart',f'Melyik település fekszik a {page} partján?',place,['Pécs','Debrecen','Szeged','Eger','Kaposvár','Miskolc','Veszprém','Sopron','Kecskemét','Szolnok'],place)
+def plain(t):
+    t=re.sub(r'<sup\b[^>]*>.*?</sup>','',t,flags=re.S)
+    return ' '.join(html.unescape(re.sub(r'<[^>]+>',' ',t)).split())
 
-cache={}
-def online(page):
-    if page not in cache or time.monotonic()-cache[page][0]>3600:
-        url='https://hu.wikipedia.org/wiki/'+quote(page.replace(' ','_'))
-        raw=get(url).decode()
-        text=' '.join(html.unescape(re.sub('<[^>]*>',' ',raw)).lower().split())
-        cache[page]=(time.monotonic(),text)
-    return list(questions(page,cache[page][1]))
+def rows(s):
+    for t in re.findall(r'<tr\b[^>]*>(.*?)</tr>',s,re.S):
+        cells=re.findall(r'<t[dh]\b[^>]*>(.*?)</t[dh]>',t,re.S)
+        if cells:yield [plain(x) for x in cells]
 
-def fetch(n,used):
-    pages=['Naprendszer','Európa országai','Magyarország vármegyéi',random.choice(['Duna','Balaton'])]
-    for d in [animals,instruments,authors,sports,continents]:
-        pages+=random.sample(list(d),min(len(d),1+(n+len(used))//12))
-    if n>=30:pages+=['Balaton' if pages[3]=='Duna' else 'Duna']
-    groups={}
-    pool=ThreadPoolExecutor(max_workers=6)
-    futures=[pool.submit(online,page) for page in pages]
+def url(page):
+    if page in FEEDS:return FEEDS[page]
+    if page=='MNB':return 'https://www.mnb.hu/bankjegy-es-erme/bankjegyeink/forgalomban-levo-bankjegyek'
+    domain='hu.wikiquote.org' if page.startswith('@') else 'hu.wikipedia.org'
+    return 'https://'+domain+'/wiki/'+quote(page.lstrip('@').replace(' ','_'))
+
+def fingerprint(key):
+    return hashlib.sha256(key.casefold().encode()).hexdigest()[:20]
+
+def pick(pool,n=3):
+    return random.sample(sorted(set(pool)),n)
+
+def article(x):
+    return 'az' if x[0].lower() in 'aáeéiíoóöőuúüű' else 'a'
+
+def cluster(items,correct):
+    # Azonos típus, a megfejtéshez hasonló terjedelem.
+    wrong=sorted(set(items)-{correct})
+    random.shuffle(wrong)
+    wrong.sort(key=lambda t:abs(len(t)-len(correct))+random.random()*8)
+    return wrong[:3]
+
+MUSIC='Magyarország az Eurovíziós Dalfesztiválokon'
+PROV='@Magyar közmondások'
+BOOK='A Nagy Könyv'
+BANK='A magyar forint pénzjegyei'
+FILM='Oscar-díj a legjobb férfi főszereplőnek'
+ACTRESS='Oscar-díj a legjobb női főszereplőnek'
+OLY='Magyarország olimpiai bajnokainak listája'
+CITIES='Magyarország városai'
+WORLD='A világ országai'
+SPACE='Naprendszer'
+ABC='Magyar ábécé'
+ROM='Római számírás'
+KITCHEN='Magyar konyhaművészet'
+ZOD='Állatöv'
+ELEM='Kémiai elemek listája'
+CUP='Labdarúgó-világbajnokság'
+BIRD='Magyarország madárfajainak listája'
+FISH='Magyarország halfajainak listája'
+MAM='Magyarország emlősfajainak listája'
+REP='Magyarország hüllőfajainak listája'
+
+def generate(data):
+    out=[]
+    def add(page,cat,style,level,fact,q,a,wrong):
+        if not a or len(q)>98 or len(wrong)<3:return
+        options=[a,*wrong[:3]]
+        if any('Oscar-gála' in x for x in options):return
+        if len(set(x.casefold() for x in options))!=4 or any(not x or len(x)>32 or any(c in x for c in '<>{}[]=') for x in options):return
+        if any(re.search(r'(?<!\w)'+re.escape(x)+r'(?!\w)',q,re.I) for x in options if len(x)>2):return
+        src='MNB' if page=='MNB' else ('Wikiidézet' if page==PROV else 'Wikipédia')+' • '+page.lstrip('@')
+        out.append(dict(cat=cat,q=q,o=options,a=0,src=src,url=url(page),id=fingerprint(cat+str(fact)),
+                        style=style,level=level))
+    def table(page):
+        return list(rows(data.get(page,'')))
+    # Egyeztetett szóalakok, nem tárolt közmondások.
+    classes=[
+        'fecske gólya galamb cinege rigó szarka varjú veréb túzok holló bagoly sas',
+        'nyúl róka medve farkas kutya macska szamár disznó lúd ló tehén',
+        'arany ezüst réz vas bronz gyémánt',
+        'bors kömény paprika só fahéj',
+        'nyarat telet tavaszt őszt',
+        'almát körtét szilvát cseresznyét barackot',
+        'alma körte szilva cseresznye barack',
+        'aranyat ezüstöt pénzt kincset gyémántot',
+        'fogát fülét hátát lábát szemét farkát',
+        'korsó vödör kancsó pohár bögre',
+        'szalonna kolbász sonka töpörtyű',
+        'százat ezret tízet húszat ötvenet',
+        'hal csuka ponty harcsa keszeg',
+        'disznót lovat bikát farkast kutyát',
+        'cégér reklám hírverés ajánlás',
+        'siker győzelem szerencse munka',
+        'fénylik ragyog csillog villog',
+        'lónak kutyának ökörnek szamárnak tehénnek',
+        'vermet gödröt árkot kutat',
+        'fehér piros sárga kék zöld fekete',
+        'lángja parazsa melege hamuja',
+        'kárán hibáján példáján sikerén',
+        'makkal búzával kukoricával árpával',
+        'tanul dolgozik prédikál olvas',
+        'kocsonya puding zselé hab',
+        'kardod botod lándzsád késed',
+        'gyümölcs sütemény falat étel',
+        'takaród lepedőd párnád ágyad',
+        'tanácsadó segítő barát útitárs',
+        'szél vihar orkán szellő',
+        'szó beszéd gondolat hang',
+        'embert barátot szomszédot testvért',
+        'fát szenet szalmát papírt',
+        'szakács pincér cukrász pék',
+        'pénz kenyér gazdagság vagyon']
+    lex={x:c.split() for c in classes for x in c.split()}
+    for line in re.findall(r'<b\b[^>]*>(.*?)</b>',data.get(PROV,''),re.S):
+        line=plain(line).strip(' .!„”"')
+        if not 13<=len(line)<=68 or re.search('[()/:│]|tótnak|kutyát,|tiszta vizet|bolond',line,re.I):continue
+        for match in re.finditer(r'\b\w+\b',line):
+            w=match[0].lower()
+            if w not in lex or w in ('fénylik','kárán') or 'korán' in line and w!='aranyat':continue
+            wrong=[x for x in lex[w] if not re.search(r'\b'+x+r'\b',line,re.I)]
+            if line[:match.start()].lower().endswith((' a ',' az ')) or line[:match.start()].lower() in ('a ','az '):
+                wrong=[x for x in wrong if article(x)==article(w)]
+            if len(wrong)<3:continue
+            masked=line[:match.start()]+'…'+line[match.end():]
+            add(PROV,'Szólásmondás','szólás',1,line,random.choice(['Hogy szól a mondás?','Melyik szó illik a mondásba?'])+f'\n„{masked}”',w,pick(wrong))
+    # A négy válasz mindig azonos szerepű adat ugyanabból a forrásból.
+    books=[(r[1],r[2]) for r in table(BOOK) if len(r)==4 and r[3]=='M' and len(r[1])<31 and re.fullmatch(r'[A-ZÁÉÍÓÖŐÚÜŰ][^0-9<>|]{3,30}',r[2])]
+    for i,(title,writer) in enumerate(books[:29]):
+        if i>=9 and title not in ['A kőszívű ember fiai','Kincskereső kisködmön','A láthatatlan ember','Szent Péter esernyője','Piszkos Fred, a kapitány','Édes Anna','Árvácska','Sorstalanság','Bogáncs','Téli berek','A fekete város','Tóték','A tizennégy karátos autó']:continue
+        level=1 if i<9 else 2
+        writers=[w for t,w in books[:26] if w!=writer]
+        titles=[t for t,w in books[:26] if w!=writer]
+        add(BOOK,'Irodalom','szerző',level,title,random.choice([f'Ki a szerző? A könyv címe: „{title}”.',f'Ki írta a következő könyvet?\n„{title}”']),writer,cluster(writers,writer))
+        add(BOOK,'Irodalom','könyv',level,title,f'A négy könyv közül melyiket írta {writer}?',title,cluster(titles,title))
+    for page in [FILM,ACTRESS]:
+        films=[]
+        for r in table(page):
+            if len(r) not in (4,5):continue
+            actor,role,title,original=r[-4:]
+            if not 5<len(actor)<26 or not 3<len(role)<27 or not 3<len(title)<=32:continue
+            if any(c.isdigit() for c in actor) or 'Oscar' in actor or ' ' not in actor:continue
+            if not re.fullmatch(r"[\w .’'-]+",actor) or not re.fullmatch(r"[\w .’'-]+",role):continue
+            films.append((actor,role,title))
+        familiar='Titanic|Forrest Gump|Ponyvaregény|Gladiátor|A bárányok hallgatnak|A keresztapa|Rocky|A Wall Street farkasa|A Vaslady|Az ördög Pradát visel|A zongorista|A király beszéde|A visszatérő|Taxisofőr|Amerikai szépség|A remény rabjai|A bolygó neve: Halál|Micsoda nő!|Csillag születik|Esőember|A Gyűrűk Ura|A Karib-tenger kalózai|Bohém rapszódia|Joker|A sötét lovag|A muzsika hangja|A napok romjai|Számkivetett|Gravitáció|Oppenheimer|A mindenség elmélete|Barbie|A híd a Kwai folyón|A szarvasvadász|A rettenthetetlen|A sebhelyesarcú|Taxi Driver|A nyughatatlan|A közösségi háló|A Passió|Aki legyőzte az időt'.split('|')
+        for idx,(actor,role,title) in enumerate(films):
+            if title not in familiar or title in ('Csillag születik','A keresztapa','Rocky','A nyughatatlan','A napok romjai') or role.lower() in ('szerep','szereplő'):continue
+            wrong={x for x,_,_ in films[max(0,idx-50):idx+51]}-{x for x,_,t in films if t==title}
+            level=1 if title in familiar[:5] else 2
+            add(page,'Mozi','színész',level,title,f'Ki játszotta a megadott szerepet?\n{title} • {role}',actor,cluster(wrong,actor))
+    champions=[]
+    names='Egerszegi Krisztina|Hosszú Katinka|Szilágyi Áron|Puskás Ferenc|Milák Kristóf|Csollány Szilveszter|Darnyi Tamás|Hajós Alfréd|Kozák Danuta|Gyurta Dániel|Benedek Tibor|Berki Krisztián|Kovács Katalin|Kós Hubert|Keleti Ágnes|Balczó András|Kárpáti Rudolf|Kovács Ágnes|Liu Shaolin Sándor|Cseh László|Grosics Gyula|Kásás Tamás|Magyar Zoltán|Fábián László'.split('|')
+    for r in table(OLY):
+        if len(r)==5 and r[0] in names and r[3] in ('úszás','vívás','torna','öttusa','kajak-kenu','vízilabda','labdarúgás'):champions.append((r[0],r[3]))
+    for person,sport in champions:
+        level=1 if person in names[:6] else 2
+        add(OLY,'Sport','bajnok',level,person,f'Melyik sportágban nyert olimpiai aranyat {person}?',sport,pick([s for p,s in champions if s!=sport]) if len(set(s for p,s in champions))>=4 else [])
+        nameset=[p for p,s in champions if s!=sport]
+        if len(nameset)>=3:add(OLY,'Sport','sportoló',level,person,f'Ki lett olimpiai bajnok ebben a sportágban?\n{sport.capitalize()}',person,cluster(nameset,person))
+    for r in table(CUP):
+        if len(r)==8 and re.fullmatch(r'20\d\d',r[0]) and r[0]>='2002' and re.search(r'\d[–-]\d',r[3]):
+            teams=[r[j] for j in (2,4,5,7)]
+            if all(re.fullmatch(r'[\w -]+',a) for a in teams):
+                add(CUP,'Sport','foci',2,r[0],f'Melyik válogatott nyerte a {r[0]}. évi férfi labdarúgó-világbajnokságot?',teams[0],teams[1:])
+    # A jelenleg használt sorozatot az utolsó teljes címletsor adja.
+    notes={}
+    for r in table(BANK):
+        if len(r)<5 or not re.fullmatch(r'[\d ]+ Ft',r[2]):continue
+        value=int(r[2].replace(' ','')[:-2])
+        person=r[4] if 'mm' in r[3] else r[3]
+        if 500<=value<=20000 and 6<len(person)<26:notes[value]=person.removeprefix('Gróf ')
+    def money(v):return f'{v:,}'.replace(',',' ')+' Ft'
+    if set(notes)=={500,1000,2000,5000,10000,20000} and len(set(notes.values()))==6:
+        for val,who in notes.items():
+            add(BANK,'Pénztárca','bankó',2,who,f'Ki van a mostani {money(val)[:-3]} forintos bankjegyen?',who,cluster(notes.values(),who))
+            add(BANK,'Pénztárca','portré',2,who,f'Melyik mai bankjegyünkön látható {who}?',money(val),pick([money(n) for n in notes if n!=val]))
+    # Élő címletlista alapján új vásárlási és visszajáró-feladatok.
+    values={int(v.replace('-','')) for v in re.findall(r'megujitott-([0-9-]+)-forintos-bankjegy',data.get('MNB',''))}
+    for v in sorted(values):
+        if not 1000<=v<=20000:continue
+        unit=v//10
+        for k in range(2,10):
+            price=k*unit
+            wrong=[money(x*unit) for x in range(1,11) if x!=10-k]
+            add('MNB','Fejszámolás','visszajáró',1,(v,k),f'A pénztárnál {money(price)} a végösszeg. {money(v)}-ot adsz. Mennyi jár vissza?',money(v-price),pick(wrong))
+    for x,y in combinations(sorted(values),2):
+        for k in (2,3,4):
+            answer=x*k+y
+            wrong={money(v) for v in [answer+x,answer-x,answer+2*x,y+x,k*y+x,y*2+k*x] if v!=answer}
+            if len(wrong)>=3:add('MNB','Fejszámolás','összeg',1,(x,y,k),f'Karcsi tárcájában {k} darab {money(x)}-os és egy {money(y)}-os van. Mennyi ez együtt?',money(answer),pick(wrong))
+    # Földrajz és helyismeret. Csak azonos táblázatsorba tartozó adatok.
+    places='Ausztria Belgium Franciaország Olaszország Németország Görögország Spanyolország Portugália Magyarország Csehország Románia Horvátország Japán Kína Lengyelország Hollandia Norvégia Svédország Finnország Írország Dánia Szlovákia Szerbia Egyiptom Kanada Ausztrália Brazília India Argentína Törökország Svájc Bulgária Mexikó Thaiföld'.split()
+    capitals={r[0]:r[1] for r in table(WORLD) if len(r)==5 and r[0] in places and r[0]!='Svájc' and re.fullmatch(r'[\w -]{3,18}',r[1])}
+    for country,city in capitals.items():
+        level=1 if country in places[:16] else 2
+        neighbors=[x for x in capitals if x!=country and (x in places[:23] and x not in ['Japán','Kína'])==(country in places[:23] and country not in ['Japán','Kína'])]
+        if len(neighbors)<3:continue
+        add(WORLD,'Utazás','főváros',level,country,random.choice([f'Melyik ország fővárosában jársz, ha a város neve {city}?',f'Melyik ország fővárosa {city}?']),country,pick(neighbors))
+        add(WORLD,'Utazás','célállomás',level,country,random.choice([f'Melyik város {country} fővárosa?',f'{country} fővárosába utazol. Mi lesz az úti célod?']),city,pick([capitals[x] for x in neighbors]))
+    cities={r[0]:r[2] for r in table(CITIES) if len(r)>=8 and 'város' in r[1] and re.fullmatch(r'[\w-]+',r[2]) and ('megyei jogú' in r[1] or r[0] in 'Rácalmás Adony Bicske Sárbogárd Velence Dunaföldvár Paks Siófok Keszthely Balatonfüred Esztergom Vác Szentendre Cegléd Baja Gyula Makó Eger Sopron'.split())}
+    for city,county in cities.items():
+        other=[x for x in cities if cities[x]!=county and x not in cities[x] and x!='Velence']
+        if city in county or city=='Velence' or len(other)<4:continue
+        level=1 if county in ['Fejér','Tolna'] else 2
+        add(CITIES,'Itthon','megye',level,city,f'Úti célod {city}. Melyik megyében van ez a város?',county,cluster(cities.values(),county))
+        add(CITIES,'Itthon','város',level,city,f'A négy város közül melyik fekszik {county} megyében?',city,pick(other))
+    # A négy válasz egymáshoz viszonyítva is ellenőrizhető legyen.
+    solar=table(SPACE)
+    planets=next((r[1:] for r in solar if len(r)==9 and r[0]=='' and 'Föld' in r),[])
+    distances=next((r[1:] for r in solar if len(r)==9 and r[0].startswith('Átlagos naptávolság')),[])
+    if len(planets)==len(distances)==8:
+        ordered=[p for d,p in sorted(zip([float(t.split()[0].replace(',','.')) for t in distances],planets))]
+        for i in range(1,7):
+            add(SPACE,'Világűr','szomszéd',1 if i<4 else 2,ordered[i],f'Melyik bolygó kering {article(ordered[i-1])} {ordered[i-1]} és {article(ordered[i+1])} {ordered[i+1]} pályája között?',ordered[i],pick([p for j,p in enumerate(ordered) if abs(j-i)>1]))
+        for four in combinations(ordered,4):
+            far=random.choice([True,False])
+            a=four[-1] if far else four[0]
+            add(SPACE,'Világűr','sorrend',1 if a in (ordered[0],ordered[-1]) else 2,(four,far),'Melyik kering átlagosan a legközelebb a Naphoz a négy közül?' if not far else 'A négy közül melyik kering a legtávolabb a Naptól?',a,[x for x in four if x!=a])
+    # Magyar ábécé, római feliratok és hétköznapi kémia.
+    seq=re.search(r'A , Á , B , C , Cs .{1,180}? , Z , Zs',plain(data.get(ABC,'')))
+    if seq:
+        alphabet=seq[0].split(' , ')
+        if len(alphabet)==40:
+            for i in range(1,len(alphabet)-1):
+                nearby=[x for x in alphabet[max(0,i-5):i+6] if x not in alphabet[i-1:i+2]]
+                add(ABC,'Anyanyelv','ábécé',1,alphabet[i],f'Melyik betű maradt ki a 40 betűs magyar ábécéből?\n{alphabet[i-1]} • … • {alphabet[i+1]}',alphabet[i],pick(nearby))
+    numerals={int(r[1]):r[0] for r in table(ROM) if len(r)>=2 and re.fullmatch('[IVX]+',r[0]) and r[1].isdigit() and 2<=int(r[1])<=21}
+    for i,roman in numerals.items():
+        nearby=[j for j in numerals if 0<abs(j-i)<=5]
+        if len(nearby)<3:continue
+        add(ROM,'Római számok','számjegy',1 if i<13 else 2,i,f'Melyik fejezetnél jársz, ha ezt látod a lap tetején?\n{roman}. fejezet',str(i)+'.',[str(x)+'.' for x in pick(nearby)])
+        add(ROM,'Római számok','felirat',1 if i<13 else 2,i,f'Hogyan írnád római számmal ezt a számot?\n{i}',roman,[numerals[x] for x in pick(nearby)])
+    symbols={r[2]:r[1] for r in table(ELEM) if len(r)>6 and r[0].isdigit() and r[2] in 'arany ezüst vas réz szén oxigén hidrogén kén hélium nitrogén kalcium nátrium klór magnézium cink alumínium higany ólom jód kálium urán'.split()}
+    for el,sym in symbols.items():
+        alt=[x for x,y in symbols.items() if x!=el and len(y)==len(sym)]
+        if len(alt)<3:continue
+        level=1 if el in 'arany vas oxigén hidrogén szén'.split() else 2
+        add(ELEM,'Tudomány','vegyjel',level,el,f'Melyik elem vegyjele ez?\n{sym}',el,pick(alt))
+        add(ELEM,'Tudomány','elem',level,el,f'Mi {article(el)} {el} vegyjele?',sym,[symbols[x] for x in pick(alt)])
+    zodiac=[]
+    for r in table(ZOD):
+        if len(r)<7:continue
+        m=re.search(r'– ([a-záéíóöőúüű]+) (\d+)\.',r[1])
+        if m and int(m[2])>14:zodiac.append((r[0].split()[0],m[1]))
+    if len(zodiac)==12:
+        for i,(name,month) in enumerate(zodiac):
+            nearby=[zodiac[(i+k)%12][0] for k in (-2,-1,1,2)]
+            d=random.randint(5,14)
+            add(ZOD,'Csillagjegyek','születésnap',2,month,f'Születésnap: {month} {d}. Melyik a hozzá tartozó nyugati csillagjegy?',name,pick(nearby))
+    # Magyar fogások, szerepek egy étlapon.
+    menu={}
+    for row in re.findall(r'<tr\b[^>]*>(.*?)</tr>',data.get(KITCHEN,''),re.S):
+        cells=re.findall(r'<t[dh]\b[^>]*>(.*?)</t[dh]>',row,re.S)
+        if len(cells)!=2:continue
+        label=plain(cells[0])
+        if label not in ('Főételek','Köretek','Édességek, desszertek','Fűszerek'):continue
+        menu[label]=[plain(x) for x in re.findall(r'<a\b[^>]*>(.*?)</a>',cells[1],re.S) if re.fullmatch(r'[a-záéíóöőúüű -]{3,22}',plain(x))]
+    savory=[x for k in ['Főételek','Köretek'] for x in menu.get(k,[]) if x in 'brassói aprópecsenye|csirkepaprikás|disznótoros|gulyás|harcsapaprikás|hortobágyi palacsinta|hurka|lecsó|paprikás krumpli|pörkölt|ragu|rakott krumpli|székelykáposzta|töltött káposzta|nokedli|tarhonya|tokány'.split('|')]
+    sweet=[x for x in menu.get('Édességek, desszertek',[]) if x not in ['palacsinta','négercsók','barátfüle','rétes','túrógombóc','túrós gombóc','szilvás gombóc','fánk']]
+    for group,others,clue in [(sweet,savory,'desszert'),(savory,sweet,'sós étel')]:
+        for food in group:
+            add(KITCHEN,'Konyha','étlap',1,food,random.choice([f'Karcsi összekeverte az étlapot. Melyik a {clue}?',f'Melyik a {clue} az alábbiak közül?']),food,cluster(others,food))
+    # Állatnevek közvetlenül a fajlistákból.
+    species={'madár':[r[4] for r in table(BIRD) if len(r)>6 and r[4] in ['fehér gólya','fekete gólya','füsti fecske','házi veréb','fekete rigó','széncinege','tőkés réce','szarka','nagy kócsag','szürke gém','holló','búbos banka','erdei fülesbagoly','jégmadár','kakukk','sárgarigó','túzok','hattyú','vörösbegy','barázdabillegető']]}
+    for group,page in [('hal',FISH),('emlős',MAM),('hüllő',REP)]:
+        species[group]=[]
+        for li in re.findall(r'<li\b[^>]*>((?:(?!<li\b).)*?)</li>',data.get(page,''),re.S):
+            name=plain(li).split(' (')[0].lower()
+            if name in 'ponty|csuka|süllő|angolna|harcsa|balin|dévérkeszeg|amur|márna|kecsege|vörös róka|vaddisznó|mezei nyúl|keleti sün|európai őz|gímszarvas|vadmacska|közönséges vakond|eurázsiai hód|európai vidra|erdei mókus|mocsári teknős|fürge gyík|zöld gyík|fali gyík|vízisikló|erdei sikló|keresztes vipera'.split('|'):
+                species[group].append(name)
+    for group,page in [('madár',BIRD),('hal',FISH),('emlős',MAM),('hüllő',REP)]:
+        for animal in species[group]:
+            add(page,'Állatvilág','állat',1,animal,f'Melyik állatcsoportba tartozik {article(animal)} {animal}?',group,[x for x in species if x!=group])
+            others=[x for k in species if k!=group for x in species[k]]
+            if len(others)>=3:add(page,'Állatvilág','faj',1,animal,f'A négy állat közül melyik {group}?',animal,cluster(others,animal))
+    # Két egymástól független sor közös kapcsolata.
+    for source,cat,pairs,style,query in [
+        (BOOK,'Irodalom',books,'közös szerző','Ki írta mindkét könyvet?'),
+        (OLY,'Sport',champions,'közös sport','Melyik sportágban nyertek mindketten olimpiai aranyat?'),
+        (CITIES,'Itthon',list(cities.items()),'közös hely','Melyik megyében van mindkét város?')]:
+        buckets=defaultdict(list)
+        for item,common in pairs:
+            if len(item)<=23 and item!='Velence' and not (source==CITIES and item in common):buckets[common].append(item)
+        for common,members in buckets.items():
+            for one,two in combinations(sorted(set(members)),2):
+                if source==BOOK and common not in ('Jókai Mór','Fekete István','Mikszáth Kálmán','Gárdonyi Géza','Móra Ferenc','Szabó Magda','Móricz Zsigmond','Rejtő Jenő'):continue
+                if source==CITIES and common not in ('Fejér','Tolna','Pest','Somogy','Veszprém','Baranya','Bács-Kiskun'):continue
+                add(source,cat,style,2,(one,two),query+'\n'+one+' • '+two,common,cluster(buckets,common))
+    # A dalcím és az előadó közvetlenül a fesztivál táblázatából származik.
+    songs=[]
+    for r in table(MUSIC):
+        if len(r) in (6,7,8) and re.fullmatch(r'\d{4}',r[0]) and ' (' in r[2] and not 'Nem jutott ki' in ' '.join(r):
+            songs.append((r[1],r[2].split(' (')[0]))
+    for artist,song in songs:
+        if artist not in ['ByeAlex','Pápai Joci','Friderika','NOX','AWS','Wolf Kati','Charlie','Rúzsa Magdi','Freddie','Kállay-Saunders András']:continue
+        wrong=[x for x,t in songs if t!=song and x!=artist]
+        add(MUSIC,'Zene','dal',2,song,f'Ki képviselte Magyarországot ezzel a dallal az Eurovízión?\n„{song}”',artist,cluster(wrong,artist))
+    # Szójáték az étlapról származó összetett szavakkal.
+    for pool in [sweet,savory]:
+        for food in pool:
+            parts=food.split()
+            if len(parts)!=2:continue
+            prefixes={'guba':['somlói','dobos','hortobágyi','brassói'],'aprópecsenye':['somlói','dobos','székely','hortobágyi'],'palacsinta':['brassói','szegedi','debreceni','bajai']}.get(parts[1],[])
+            if parts[1] in ('guba','aprópecsenye'):
+                add(KITCHEN,'Konyha','kiegészítés',1,food,f'Melyik szóval lesz belőle ismert magyar ételnév?\n… {parts[1]}',parts[0],cluster(prefixes,parts[0]))
+    return out
+
+# Friss zenék és hírek. A forrásból csak szöveges adatok kerülnek a játékba.
+from email.utils import parsedate_to_datetime
+from datetime import datetime
+import xml.etree.ElementTree as ET
+
+CHART='Apple Music'
+MET='HungaroMet'
+NEWS={'Telex':'https://telex.hu/rss','HVG':'https://hvg.hu/rss','Index':'https://index.hu/24ora/rss/'}
+FEEDS={**NEWS,CHART:'https://rss.marketingtools.apple.com/api/v2/hu/music/most-played/100/songs.json',MET:'https://www.met.hu/ismeret-tar/meteorologiai_alapismeretek/mi_mennyi/'}
+def fresh(stamp,hours):
     try:
-        for fut in as_completed(futures,timeout=19):
-            try:
-                for q in fut.result():
-                    if q:groups.setdefault(q['cat'],{})[q['id']]=q
-            except Exception as e:print('Forráshiba',type(e).__name__,flush=True)
+        dt=parsedate_to_datetime(stamp)
+        if dt.tzinfo is None or not -900<=time.time()-dt.timestamp()<=hours*3600:return None
+        return dt.strftime('%m.%d.')
+    except (ValueError,TypeError,OverflowError,AttributeError):return None
+
+def special(data):
+    out=[]
+    def emit(page,cat,style,topic,prompt,a,options,note='',source='',link='',level=1):
+        choices=[a]+list(options)[:3]
+        if len({x.casefold() for x in choices})!=4 or any(not x or len(x)>32 or '<' in x or '>' in x for x in choices):return
+        if len(prompt)>102 or any(re.search(r'(?<!\w)'+re.escape(x)+r'(?!\w)',prompt,re.I) for x in choices):return
+        out.append(dict(cat=cat,style=style,level=level,id=fingerprint(str(topic)),q=prompt,a=0,o=choices,note=note,
+                        src=source or (page if page in FEEDS else 'Wikipédia • '+page),url=link or url(page)))
+    def songs():
+        feed=json.loads(data[CHART])['feed']
+        stamp=fresh(feed.get('updated'),60)
+        if not stamp or feed.get('country')!='hu':return
+        entries=feed['results'][:100]
+        if len(entries)<12:return
+        counts=Counter(x['name'].strip().casefold() for x in entries)
+        valid=[]
+        for rank,x in enumerate(entries,1):
+            title=x['name'].strip()
+            artist=x['artistName'].strip()
+            if counts[title.casefold()]!=1 or not 2<=len(title)<=40 or not 2<=len(artist)<=31:continue
+            if re.search(r'feat\.|remix|\(live|\bft\.|explicit',title,re.I) or artist.casefold() in title.casefold():continue
+            if not x['url'].startswith('https://music.apple.com/'):continue
+            valid.append((rank,title,artist,x['url'],x.get('genres',[{}])[0].get('name')))
+        for rank,title,artist,link,genre in valid:
+            if rank>40:continue
+            def names(x):return set(re.split(r', | & | és ',x.casefold()))
+            pool={b:g for _,_,b,_,g in valid if not names(b)&names(artist) and b.lower() not in title.lower()}
+            wrong=list(pool)
+            random.shuffle(wrong)
+            wrong.sort(key=lambda t:(len(names(t))!=len(names(artist)),pool[t]!=genre))
+            if len(wrong)<3:continue
+            emit(CHART,'Slágerlista','sláger','dal'+title,'Ki adja elő a magyar toplistán szereplő dalt?\n„'+title+'”',artist,wrong,
+                f'{stamp} • {rank}. hely Magyarországon','Apple Music',link,1 if rank<=18 else 2)
+    def press(page):
+        raw=data[page]
+        if '<!ENTITY' in raw:return
+        root=ET.fromstring(raw)
+        # Közismert témák jellegzetes szavai. A cím és az ajánló együtt adja a nyomokat.
+        groups=[
+          ('sportág','darts|tenisz|kosárlabda|kézilabda|labdarúgás|vízilabda|jégkorong|ökölvívás|úszás|atlétika|röplabda|Forma–1|kerékpársport|sakk','vb|világbajnokság|válogatott|bajnok|nyolcaddöntő|meccs|olimpia|futam|döntő|gól|csapat|torna|kupa|győzelem'),
+          ('közösségi oldal','Facebook|Instagram|TikTok|Reddit|YouTube|Snapchat','lájk|videó|poszt|bejegyzés|gomb|újdonság|követő|megosztás|komment'),
+          ('technológiai cég','Apple|Microsoft|Samsung|Nvidia|Google|Sony|Xiaomi|Huawei','telefon|chip|mesterséges intelligencia|újdonság|szerver|GPU|mobil|robot|készülék|laptop|ChatGPT|processzor|fejlesztés'),
+          ('zenekar','Coldplay|Queen|Metallica|Imagine Dragons|Linkin Park|AC/DC|Tankcsapda|Halott Pénz|Bagossy Brothers Company','koncert|fellépés|klip|turné|fesztivál|album|zenekar|dal|színpad'),
+          ('előadó','Azahriah|Pogány Induló|Rúzsa Magdi|Majka|Tóth Gabi|Taylor Swift|Lady Gaga|Dua Lipa|Beyoncé|Ed Sheeran|Adele|ByeAlex','koncert|klip|turné|fesztivál|album|dal|felvétel|gyerekkori|videó|színpad'),
+          ('színész','Emma Watson|Tom Hanks|Brad Pitt|Leonardo DiCaprio|Julia Roberts|George Clooney|Margot Robbie|Tom Cruise|Johnny Depp|Keanu Reeves|Meryl Streep','Harry Potter|Oscar|film|szerep|mozi|premier|diploma|sorozat|színház|forgatás|színpad'),
+          ('állat','kakadu|pingvin|elefánt|zsiráf|jegesmedve|oroszlán|panda|fóka|zebra|víziló|tigris|gorilla','állatkert|zene|kölyök|született|kifutó|gondozó|állatpark|csapat|tűzijáték|sláger'),
+          ('jármű','vonat|autóbusz|villamos|metró|troli|repülőgép|komp','állomás|járat|közlekedés|menetrend|utas|megálló|útvonal|vonal|indulás|pályaudvar')]
+        for item in root.iter('item'):
+            stamp=fresh(item.findtext('pubDate'),48)
+            link=item.findtext('link') or ''
+            if not stamp or not link.startswith('https://') or urlsplit(link).hostname not in (urlsplit(NEWS[page]).hostname,'www.'+urlsplit(NEWS[page]).hostname):continue
+            title=plain(item.findtext('title') or '').replace('vármegy','megy').replace('Vármegy','Megy')
+            context=title+' '+plain(item.findtext('description') or '')[:340]
+            if re.search('halál|meghalt|baleset|háború|áldozat|támadás|bántalmaz|gyilk|gyász|tragédi|szex|sérült|erőszak|temetés|elhunyt',context,re.I):continue
+            for kind,subjects,keys in groups:
+                matches=[s for s in subjects.split('|') if re.search(r'\b'+re.escape(s)+r'(?:\b|on\b|en\b|ra\b|nál\b|os\w*|ok\w*|világbajnokság\w*|ban\b|ben\b|ot\b|et\b|t\b|ról\b|ről\b)',context,re.I)]
+                if len(matches)!=1:continue
+                subject=matches[0]
+                clues=[k for k in keys.split('|') if re.search(r'\b'+re.escape(k),context,re.I) and not subject.lower().startswith(k.lower())]
+                if not clues:continue
+                hints=re.findall(r'(?<![\w-])[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]{2,} [A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]{2,}\b',context)
+                if kind=='sportág' and hints and not any(x.lower() in hints[0].lower() for x in ('magyar','egyesült','tavaly','sport','kupa','nagy','európa')):
+                    clues.insert(0,hints[0])
+                # A hírben talált kifejezéseket párosítjuk. A megoldásnak is
+                # szerepelnie kell az adott cikkben, egyetlen más opciónak sem.
+                highlights=re.findall(r'\b(?:[a-záéíóöőúüű]+diplomá\w*|[a-záéíóöőúüű]+gomb\w*|[a-záéíóöőúüű]+döntő\w*|[a-záéíóöőúüű]+bérlés\w*|[a-záéíóöőúüű]+fesztivál\w*|ébresztőszó\w*|[a-záéíóöőúüű]+sorozat\w*)\b',context,re.I)
+                def noun(text):
+                    return re.sub(r'(diploma|diplomá|gomb|döntő|bérlés|fesztivál|ébresztőszó|sorozat)\w*$',lambda m:m[1].replace('diplomá','diploma'),text)
+                clues=list(dict.fromkeys([noun(x) for x in highlights]+clues))
+                if len(clues)<2:continue
+                options=[s for s in subjects.split('|') if s!=subject and s.lower() not in context.lower()]
+                if len(options)<3:continue
+                if kind=='sportág':
+                    if not hints or hints[0] not in clues:continue
+                    question=f'Melyik sportághoz kötődik {article(page)} {page} hírében szereplő név?\n{hints[0]}'
+                else:
+                    # Elsősorban az eredeti cím jellegzetes, rövid szókapcsolatai.
+                    words=re.findall(r'[\wÁÉÍÓÖŐÚÜŰáéíóöőúüű-]+',title)
+                    phrases=[]
+                    for i,w in enumerate(words):
+                        if not any(w.casefold().startswith(k.casefold()) for k in clues) or subject.casefold() in w.casefold():continue
+                        if i and words[i-1].islower() and words[i-1].endswith(('i','os','es','ás','és','a','ő')) and len(words[i-1])>3 and subject.casefold() not in words[i-1].casefold():
+                            phrases.append(words[i-1]+' '+next((k for k in clues if w.casefold().startswith(k.casefold())),w))
+                    selected=[]
+                    for k in phrases+clues:
+                        if any(k.lower() in prev.lower() or prev.lower() in k.lower() for prev in selected):continue
+                        if len(k)>24 or subject.casefold() in k.casefold():continue
+                        if len(' • '.join(selected+[k]))<=50:selected.append(k)
+                        if len(selected)==3:break
+                    if len(selected)<2 or (len(selected)<3 and not highlights and not phrases):continue
+                    question=f'Melyik {kind} szerepel {article(page)} {page} hírében?\n'+' • '.join(selected)
+                if kind=='színész' and 'Harry Potter' in context:
+                    options=[x for x in ['Daniel Radcliffe','Emma Watson','Rupert Grint','Tom Felton','Bonnie Wright'] if x not in context]
+                if len(question)>99 or len(options)<3:continue
+                emit(page,'Hírvadász','hír','aktualitás'+subject.casefold(),question,subject,pick(options),stamp+' • '+page,page+' • Cikk',link,2)
+                break
+    def forecast():
+        met=plain(data.get(MET,''))
+        cloud=[('Felhőtlen','nincs felhő','Egyetlen felhőt sem lát.'),('Közepesen felhős','az égbolt felét','Az ég felét felhő takarja.'),('Borult','a teljes égboltot','Az egész égboltot felhő fedi.'),('Szűrt napsütés','a nap átsüt','Fátyolfelhőn át süt a nap.')]
+        cloudy=[(name,desc) for name,signal,desc in cloud if name+' :' in met and signal in met.lower()]
+        if len(cloudy)==4:
+            for name,desc in cloudy:
+                emit(MET,'Időjárás','égkép','ég'+name,f'Karcsi lett az időjós. Mit lát, ha ezt mondja?\n„{name}”',desc,[d for t,d in cloudy if t!=name])
+        for page,terms,label,clue,desc,options in [
+          ('Zápor',['helyi jellegű','rövid ideig','heves eső'],'zápor','A kertben hirtelen szakad, két utcával arrébb száraz az út. Hamar vége. Mi lehet ez?','Rövid, helyi, intenzív eső',['Egész napos, egyenletes eső','Apró cseppekben szitáló víz','A talajon megfagyó eső']),
+          ('Zivatar',['villám','mennydörgés'],'zivatar','Karcsi villanást lát, aztán nagyot dördül az ég. Mit jelezne az időjós?','Villámlás és mennydörgés',['Önmagában a heves eső','Ködszitálás hajnalban','Tartós, egyenletes havazás'])]:
+            text=plain(data.get(page,'')).lower()
+            if all(word in text for word in terms):
+                if random.random()<.5:
+                    emit(page,'Időjárás','jelenség','idő'+label,clue,label,['szitálás','havas eső','ónos eső'],desc)
+                else:
+                    emit(page,'Időjárás','jelenség','idő'+label,'Mit jelent az időjárás-jelentésben ez a szó?\n'+label.capitalize(),desc,pick(options))
+        wet=[m for m in re.finditer(r'(Néhol|Helyenként|Elszórtan|Szórványosan|Több helyen|Többfelé|Sokfelé) : az adott terület (\d+)–(\d+)%-án',met)]
+        if len(wet)>=6:
+            for _ in range(6):
+                four=sorted(random.sample(wet,4),key=lambda m:int(m[2]))
+                if int(four[-1][2])-int(four[0][3])<30:continue
+                high=random.choice([True,False])
+                if high:four.reverse()
+                emit(MET,'Időjárás','felhő','fedettség'+four[0][1],'Melyik előrejelzésben érinti az eső a '+('legnagyobb' if high else 'legkisebb')+' területet?',four[0][1],[m[1] for m in four[1:]],four[0][2]+'–'+four[0][3]+'% a területből',level=2)
+    def playtime():
+        # Magyar városok valódi névrészeinek újrapárosítása.
+        real={r[0] for r in rows(data.get(CITIES,'')) if len(r)>=8 and 'város' in r[1]}
+        roots=['Duna','Balaton','Tisza','Hajdú','Kiskun','Nagy','Kis','Szent','Buda','Felső','Alsó','Új']
+        bits=[(p,x[len(p):],x) for x in sorted(real) for p in roots if x.startswith(p) and len(x)>len(p)+3]
+        if len(real)>275 and len(bits)>=8:
+            for p,tail,city in bits:
+                other=[t for prefix,t,c in bits if prefix!=p and p+t not in real and p+t not in ('Dunaszerdahely','Dunaszentgyörgy')]
+                if not other:continue
+                fake=p+random.choice(other)
+                emit(CITIES,'Karcsi blöfföl','városnév','blöff'+fake,'Karcsi átírta az egyik táblát. Melyik NEM mai magyarországi város?',fake,[city]+pick([c for _,_,c in bits if c!=city],2),'A többi három valódi város.')
+        icons={'egri':'🏰','csillagok':'⭐ ⭐','vuk':'🦊','tüskevár':'🌵 🏰','arany':'🥇','ember':'👨','aranyember':'🥇 👨','vörös':'🔴','fekete':'⚫','két':'2️⃣','lotti':'👧 👧','öreg':'👴','halász':'🎣','tenger':'🌊','testőr':'⚔️','három':'3️⃣','herceg':'🤴','kis':'🤏','gyűrűk':'💍 💍','ura':'👑','háború':'⚔️','béke':'🕊️','micimackó':'🐻 🍯','kőszívű':'🪨 ❤️','fiai':'👦 👦 👦','szél':'💨','farkas':'🐺','kincskereső':'🔎 💰','kisködmön':'🧥','esernyője':'☂️','szent':'😇','legyek':'🪰 🪰','rózsa':'🌹','neve':'🏷️','erdő':'🌲 🌳','téli':'❄️','berek':'🌳','madarak':'🐦','tizennégy':'1️⃣ 4️⃣','autó':'🚗','karátos':'💎'}
+        books=[r[1].split(' I–III')[0] for r in rows(data.get(BOOK,'')) if len(r)==4 and r[3] in ('M','V') and len(r[1])<=30]
+        for title in books[:75]:
+            clues=[icons[w] for w in re.findall(r'\w+',title.lower()) if w in icons]
+            if len(clues)<2 and title not in ('Micimackó','Vuk','Tüskevár'):continue
+            emit(BOOK,'Képrejtvény','emoji','Irodalom'+title,'Karcsi csak képekkel üzen. Melyik könyvre gondol?\n'+'  '.join(clues),title,cluster(books[:32],title))
+        worldrows=list(rows(data.get(WORLD,'')))
+        for r in worldrows:
+            if len(r)!=5 or r[0] not in ('Magyarország','Franciaország','Olaszország','Spanyolország','Ausztria','Németország','Görögország','Finnország','Lengyelország','Csehország','Dánia','Portugália','Japán'):continue
+            name,city=r[:2]
+            if not city.isalpha():continue
+            wrong=[t[0] for t in worldrows if len(t)==5 and t[0]!=name and t[0] in ('Szerbia','Ausztria','Görögország','Franciaország','Olaszország','Belgium','Németország','Magyarország','Spanyolország','Hollandia')]
+            emit(WORLD,'Tükörszöveg','tükör','Utazás'+name,'Karcsi visszafelé írta a fővárost. Melyik országban jár?\n'+city[::-1].upper(),name,pick(wrong),city)
+    for task in [songs,forecast,playtime]+[lambda p=p:press(p) for p in NEWS if p in data]:
+        try:task()
+        except (ValueError,KeyError,AttributeError,TypeError,ET.ParseError,IndexError) as err:
+            print('Kimaradt forrás:',type(err).__name__,flush=True)
+    return out
+
+
+def choose(items,n,used):
+    # A sorrend a nehézség, a frissesség és a változatosság szerint alakul.
+    result=[]
+    taken=set(used)
+    stems=set()
+    counts=Counter()
+    styles=Counter()
+    answers=Counter()
+    slots=Counter()
+    recent=[]
+    families={'Utazás':'hely','Itthon':'hely','Római számok':'szám','Fejszámolás':'szám','Anyanyelv':'nyelv','Szólásmondás':'nyelv'}
+    current={'Hírvadász','Slágerlista'}
+    schedule=[{'Slágerlista'},{'Időjárás'},{'Hírvadász'}]
+    if random.choice([True,False]):schedule[0],schedule[1]=schedule[1],schedule[0]
+    while len(result)<n:
+        i=len(result)
+        want=1 if i<min(3,n) or random.random()<.54 else 2
+        def weight(t):
+            cat=t['cat']
+            kind=families.get(cat,cat)
+            return (int(bool(recent) and kind==recent[-1]),
+                    counts[cat]-(.75 if t['style']=='jelenség' else 0)+(kind in recent[-3:])*.75+styles[t['style']]*.22+
+                    (t['level']!=want)*(.95 if i>=3 else 3)+answers[t['o'][0]]*1.25+
+                    (.35 if cat in ('Római számok','Fejszámolás','Csillagjegyek') else 0)+random.random()*.6)
+        pool=[t for t in items if t['id'] not in taken and t['q'] not in stems]
+        if not pool:break
+        if i%10 in (1,3,6):
+            focus=schedule[{1:0,3:1,6:2}[i%10]]
+            subset=[t for t in pool if t['cat'] in focus and (not recent or recent[-1]!=t['cat'])]
+            if subset:pool=subset
+        else:
+            other=[t for t in pool if t['cat'] not in current|{'Időjárás'}]
+            if other:pool=other
+        t=min(pool,key=weight)
+        q=t.copy()
+        cat=q['cat']
+        recent.append(families.get(cat,cat))
+        taken.add(q['id'])
+        stems.add(q['q'])
+        counts[cat]+=1
+        styles[q.pop('style')]+=1
+        q.pop('level')
+        a,*others=q['o']
+        answers[a]+=1
+        random.shuffle(others)
+        idx=min(range(4),key=lambda j:slots[j]+random.random()*1.8+(len(result)>1 and result[-1]['a']==result[-2]['a']==j)*5)
+        slots[idx]+=1
+        others.insert(idx,a)
+        q.update(o=others,a=idx)
+        result.append(q)
+    return result
+
+def fetch(n,used,with_bonus=False):
+    # A forrásszöveg sem marad meg két játék között.
+    base=[CHART,MET,BOOK,PROV,'Zápor',CITIES,WORLD,*NEWS,'Zivatar',random.choice([FILM,ACTRESS]),random.choice([MAM,BIRD,FISH,REP]),OLY,KITCHEN]
+    extra=[MUSIC,BANK,ABC,ELEM,ZOD,'MNB',SPACE,ROM,CUP]
+    random.shuffle(extra)
+    pages=base+extra[:min(len(extra),4+n//5)]
+    if n>15 or len(used)>30:
+        pages+=extra+[FILM,ACTRESS,MAM,BIRD,FISH,REP]
+    pages=list(dict.fromkeys(pages))
+    data={}
+    def request(page):
+        return get(url(page)).decode('utf-8-sig',errors='replace')
+    pool=ThreadPoolExecutor(max_workers=8)
+    try:
+        tasks={pool.submit(request,p):p for p in pages}
+        for f in as_completed(tasks,timeout=18):
+            try:data[tasks[f]]=f.result()
+            except Exception as e:print('Nem elérhető:',tasks[f],type(e).__name__,flush=True)
     except TimeoutError:pass
     finally:pool.shutdown(wait=False,cancel_futures=True)
-    if not groups:return []
-    result=[]
-    prompts=set()
-    while groups and len(result)<n:
-        keys=list(groups);random.shuffle(keys)
-        geo={'Fővárosok','Nagyvilág','Itthon','Vízpart'}
-        # A földrajzi témák közé más műfaj is kerüljön.
-        other=[k for k in keys if k not in geo]
-        places=[k for k in keys if k in geo]
-        keys=[]
-        while places or other:
-            if other:keys.append(other.pop())
-            if places:keys.append(places.pop())
-        for k in keys:
-            g=groups[k]
-            if not g:continue
-            candidates=[q for q in g.values() if q['id'] not in used]
-            if not candidates:continue
-            random.shuffle(candidates)
-            q=min(candidates,key=lambda x:x['q'] in prompts)
-            prompts.add(q['q'])
-            result.append(g.pop(q['id']))
-            if len(result)==n:break
-        else:
-            if all(all(x in used for x in g) for g in groups.values()):break
-    return result
+    print('Elérhető források:',len(data),'/',len(pages),flush=True)
+    if not data:return ([],None) if with_bonus else []
+    try:
+        candidates=generate(data)
+    except (ValueError,TypeError,IndexError,KeyError):
+        # Egy megváltozott táblázat ne állítsa le a többi témát.
+        candidates=[]
+        for page,raw in data.items():
+            try:candidates.extend(generate({page:raw}))
+            except (ValueError,TypeError,IndexError,KeyError):continue
+    bonus=[]
+    for t in special(data):
+        if t['style'] in ('városnév','emoji','tükör'):bonus.append(t)
+        else:candidates.append(t)
+    main=choose(candidates,n,used)
+    if not with_bonus:return main
+    # A ráadás egyetlen külön kártya, nem számít bele a menetekbe vagy a pontokba.
+    remaining=[t for t in bonus if t['id'] not in used and t['id'] not in {q['id'] for q in main}]
+    if remaining:
+        mode=random.choice(sorted({t['style'] for t in remaining}))
+        remaining=[t for t in remaining if t['style']==mode]
+    extra=choose(remaining,1,set())
+    return main,extra[0] if extra else None
+
 
 lock=threading.Lock()
 players={}
@@ -159,18 +583,20 @@ seen=set()
 G=dict(phase='lobby',qs=[],i=0,end=0,run='',error='')
 now=time.monotonic
 def reset():
-    G.update(phase='lobby',qs=[],i=0,end=0,run='',error='')
+    G.update(phase='lobby',qs=[],i=0,end=0,run='',error='',bonus=None)
     for p in players.values():p.update(score=0,ans=None,gain=0)
 
 def load(run,n,used):
-    try:qs=fetch(n,used)
-    except Exception:qs=[]
+    try:qs,bonus=fetch(n,used,True)
+    except Exception as err:
+        print('Kérdésgenerálás:',type(err).__name__,flush=True)
+        qs=[]
     with lock:
         if G['run']!=run or G['phase']!='load':return
         if len(qs)<n:
             reset()
-            G['error']=f'Most {len(qs)} új kérdés érhető el. Válassz rövidebb játékot, vagy indíts ismétléssel!' 
-        else:G.update(phase='ready',qs=qs,end=now()+3.4)
+            G['error']=f'Most {len(qs)} új kérdés készülhetett. Próbáld újra, vagy engedélyezd a korábbi témák ismétlését.'
+        else:G.update(phase='ready',qs=qs,bonus=bonus,end=now()+3.4)
 
 def tick(t):
     for k in list(players):
@@ -243,7 +669,12 @@ def play(d):
             if p and phase=='q':
                 s['gain']=0 if p['ans']!=q['a'] else (1 if any(x['ans']==q['a'] and x['at']<p['at'] for x in players.values()) else 1.5)
             if p and phase=='show':s['skip']=bool(p.get('skip'))
-    if phase=='end':s['ids']=[x['id'] for x in G['qs']]
+    if phase=='end':
+        s['ids']=[x['id'] for x in G['qs']]
+        if G.get('bonus'):
+            s['bonus']=G['bonus']
+            s['ids'].append(G['bonus']['id'])
+            seen.add(G['bonus']['id'])
     return s
 
 class Handler(BaseHTTPRequestHandler):
@@ -406,9 +837,17 @@ body[data-page=q] #sound,body[data-page=show] #sound{display:none}
 #board .line span{min-width:0}
 @media(max-height:500px) and (orientation:landscape){#scores{margin-right:196px}}
 @media(max-width:350px){.view-result h2{font-size:16px}.view-result{font-size:14px;padding:6px 5px}}
+#bonusPanel:not([hidden]){display:grid;place-items:center;position:fixed;inset:0;z-index:10;background:#100829e8;padding:12px}
+#bonusPanel .box{max-width:470px;width:100%;max-height:92dvh;background:#291e50;overflow:auto}
+.bonusOptions{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));margin:14px 0}
+.bonusOptions div{padding:10px;background:#42316c;border-radius:12px;overflow-wrap:anywhere;text-align:left;font-weight:bold}
+#bonusPanel h2{margin:12px 0;white-space:pre-line}
+#secret{margin-bottom:13px}
+#view .feedback small{font-size:12px}
+@media(max-height:540px){#bonusPanel .box{max-height:88vh}.bonusOptions{margin:6px 0}.bonusOptions div{padding:5px}}
 </style>
 <div class="stage"><div class="drape"></div><div class="drape r"></div></div><canvas id="fx"></canvas><div id="net"></div>
-<main><header>★ KVÍZPARTI <div class="row"><button class="small" id="sound">♪ Finálépróba</button><button class="small" id="mute">Némítás</button></div></header><div id="view"></div><div id="scores"></div><div id="foot"></div></main><div id="board" hidden><div class="box"><div class="row"><b class="gold">Pontállás</b><button class="small" onclick="toggleBoard()">Bezárás ×</button></div><div id="all"></div></div></div>
+<main><header>★ KVÍZPARTI <div class="row"><button class="small" id="sound">♪ Finálépróba</button><button class="small" id="mute">Némítás</button></div></header><div id="view"></div><div id="scores"></div><div id="foot"></div></main><section id="bonusPanel" role="dialog" aria-label="Közös ráadás" hidden><div class="box"><div id="bonusContent"></div><button class="small" onclick="document.getElementById('bonusPanel').hidden=true">Vissza a dobogóhoz</button></div></section><div id="board" hidden><div class="box"><div class="row"><b class="gold">Pontállás</b><button class="small" onclick="toggleBoard()">Bezárás ×</button></div><div id="all"></div></div></div>
 <script>
 const $=id=>document.getElementById(id), E=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), pts=x=>String(x).replace('.',',')
 function goat(m='',msg=''){
@@ -492,6 +931,18 @@ document.addEventListener('click',e=>{
  if(state.phase=='lobby'&&e.target.closest('.karcsi,#name,#count'))welcome()
 })
 function toggleBoard(){$('board').hidden=!$('board').hidden}
+function showBonus(){
+ let b=state.bonus
+ if(state.phase!='end'||!b)return
+ $('bonusPanel').hidden=false
+ $('bonusContent').innerHTML=`<div class="tag">${E(b.cat)} • Ráadás</div><small>Időkorlát és pontozás nélkül</small><h2>${E(b.q)}</h2>
+ <div class="bonusOptions">${b.o.map((t,i)=>'<div>'+('ABCD'[i])+'. '+E(t)+'</div>').join('')}</div>
+ <div id="secret"><button onclick="revealBonus()">Mutasd a megfejtést!</button></div>`
+}
+function revealBonus(){
+ let b=state.bonus
+ if(b&&state.phase=='end')$('secret').innerHTML=`<h2 style="color:#6bffb4">✓ ${E(b.o[b.a])}</h2><small>${E(b.note||'')}</small> <a href="${E(b.url)}" target="_blank" rel="noopener noreferrer">Forrás</a>`
+}
 function advance(){ask('next',{run:state.run,i:state.i})}
 function draw(s){
  state=s;deadline=performance.now()+s.left*1000
@@ -500,7 +951,7 @@ function draw(s){
  let k=[s.phase,s.run,s.i,s.host,pid,s.ans,s.skip,s.error].join('|'),v=$('view'),live=s.phase=='q',reveal=s.phase=='show'
  if(k!=key){
  document.body.dataset.page=s.phase
- $('board').hidden=true
+ $('board').hidden=true;$('bonusPanel').hidden=true
  v.scrollTop=0
  if(live||reveal||s.phase=='end')hello.pause()
  if(s.phase=='lobby'&&!pid)greeted=false
@@ -510,15 +961,15 @@ function draw(s){
  if(s.phase=='lobby'){
  v.innerHTML=goat('',pid?'Meee-het a játék?':'Szia! Koppints rám!')+logo+(pid?
  `<div class="box"><div class="tag">${s.host?'Te vagy a házigazda':'Játékra kész'}</div><h2>Szia, ${E(s.name)}!</h2>
- ${s.host?`<p><label for="count">Hány kérdés legyen?</label></p><div class="row"><input id="count" style="width:28%" type="number" min="1" max="100" value="10"><button onclick="start()">Játék indítása ▶</button></div><p class="hint">1–100 kérdés • 20 mp kérdésenként</p>`:'A házigazda indítja a játékot.'}
- <p class="gold">${E(s.error)}</p>${s.error?'<button class="small" onclick="start(true)">Játék korábbi kérdésekkel is</button>':''}</div>
+ ${s.host?`<p><label for="count">Hány kérdés legyen?</label></p><div class="row"><input id="count" style="width:28%" type="number" min="1" max="100" value="10"><button onclick="start()">Játék indítása ▶</button></div><p class="hint">1–100 friss kérdés • 20 mp kérdésenként</p>`:'A házigazda indítja a játékot.'}
+ <p class="gold">${E(s.error)}</p>${s.error?'<button class="small" onclick="start(true)">Újragenerálás ismétlés engedélyezésével</button>':''}</div>
  <details><summary>Meghívás QR-kóddal</summary><img width="154" alt="Kvízparti" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJQAAACUAQAAAABdRz15AAABIklEQVR4nO2WsW0EMQwEhw/nyw6u/7Kug2UF6+AMB/Z/8OaFViJoAS6GIgWqws81j18S/GsvtarqGqaqq6rXfkoQ3ZGV3MBcjTnhbKqXfh/X1pCK+22WF9rJiedvsb/4QnMeuELonV+FAn2dBuTV+yBJEmLZSpJ46SeMjUCytfYjMZGFUPZ+EoqDJYt9voAlE0l38CFQEhxbN9QjMSYmCku+BzDd6jTueTv2GZ+JhYMSL/N9AIfrIMIzdQNfsBPiYN/QL1LkJI6v4mz5fJUVR2u/B0xTnAVH3XN/uXo6Utj23/XeBESWuKFflKBk3Pjd2Gd8QgqRA9Iy3+/5NqMhZd0yLydkmknj9byMSdUcEXN6PX+niia44HiX5eeq///kSvsEyTboaWK1638AAAAASUVORK5CYII="><br>kvizparti.onrender.com</details>`:
  `<div class="box"><div class="tag">Kecske Karcsi bemutatja</div><h2>Hogy hívnak?</h2>
  <form onsubmit="event.preventDefault();join()"><p><input required id="name" autocomplete="nickname" maxlength="16" placeholder="Játékosnév" aria-label="Játékosnév"></p>
  <button>Beszállok a játékba ▶</button></form></div>`)+
  '<p class="hint">20 másodperc • 1 pont a jó válaszért<br>+0,5 pont a leggyorsabb helyes válaszért</p>'
  }else if(s.phase=='load'||s.phase=='ready'){
- v.innerHTML=goat('','Meee-het? Indul a móka!')+logo+(s.phase=='load'?'<h2>Karcsi friss kérdéseket gyűjt…</h2><p>Állatok, sport, zene, irodalom</p>':'<h2>Vigyázz, kész…</h2><b class="gold" style="font-size:98px" id="ready"></b>')
+ v.innerHTML=goat('','Meee-het? Indul a móka!')+logo+(s.phase=='load'?'<h2>Karcsi most állítja össze a kérdéseket…</h2><p>Slágerlisták, hírek, fejtörők…</p>':'<h2>Vigyázz, kész…</h2><b class="gold" style="font-size:98px" id="ready"></b>')
  }else if(live||reveal){
  let ok=s.ans===s.a,feedback=reveal||s.ans!=null
  let info= !pid?'Megoldás':ok?(s.gain===1.5?'Leggyorsabb! +1,5 pont':'Helyes! +1 pont'):s.ans==null?'Lejárt az idő!':'Hibás válasz • 0 pont'
@@ -530,12 +981,13 @@ function draw(s){
  }else{
  v.innerHTML+=`<div class="feedback row" role="status">${goat(!pid?'':ok?'win':'sad',!pid?'':ok?'Meee-sés! Talált!':s.ans==null?'Idő van!':'Meee-llé ment…')}<div class="view-result"><b class="gold">${info}</b>
  ${!ok&&s.ans!=null?'<p>Tipped: <s>'+E(s.o[s.ans])+'</s></p>':''}
- <h2>✓ ${E(s.o[s.a])}</h2><a href="${E(s.url)}" target="_blank" rel="noopener noreferrer">${E(s.src)}</a></div></div>
+ <h2>✓ ${E(s.o[s.a])}</h2>${s.note?'<small>'+E(s.note)+'</small><br>':''}<a href="${E(s.url)}" target="_blank" rel="noopener noreferrer">${E(s.src)}</a></div></div>
  ${live?'<div id="wait" class="gold">Várakozás a többi játé-KOS-ra.</div><div id="answered"></div>':pid&&!s.skip?'<button id="next" onclick="advance()">'+(s.i+1==s.total?'Eredményhirdetés':'Következő kérdés')+' ▶</button>':'<small>Mindjárt folytatjuk…</small>'}`
  }
  }else if(s.phase=='end'){
  let winners=s.top.filter(x=>x[1]==s.top[0][1])
  if(celebrated!==s.run){celebrated=s.run;finale()}v.innerHTML=goat('win','Meee-kkora parti volt!')+'<div class="tag">★ '+(winners.length>1?'Holtverseny':'A bajnok')+' ★</div><h1 style="overflow-wrap:anywhere" class="gold">'+winners.map(x=>E(x[0].toLocaleUpperCase('hu'))).join(' • ')+'</h1><div class="podium">'+s.top.slice(0,3).map(([name,n],i)=>`<div class="ped" style="min-height:${140-22*s.top.findIndex(x=>x[1]==n)}px"><h2>${s.top.findIndex(x=>x[1]==n)+1}.</h2><b>${E(name)}</b><br>${pts(n)} pont</div>`).join('')+'</div><p>'+(s.host?'<button onclick="ask(\'reset\')">Új játék</button>':'Várjuk a házigazdát…')+'</p>'
+ if(s.bonus)v.innerHTML+='<button class="small" id="bonusButton" onclick="showBonus()">★ Közös ráadás • pont nélkül</button>'
  party()
  }
  }
