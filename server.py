@@ -895,7 +895,7 @@ function finale(){
  let play=voice.play()
  if(play)play.catch(e=>{if(e.name==='AbortError')return;beep(540,.25)})
 }
-$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'Hang be':'Némítás';if(muted){hello.pause();stopVoice();if(ctx)ctx.suspend()}else{unlock();if(state.phase=='lobby')welcome()}}
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'Hang be':'Némítás';if(muted){hello.pause();stopVoice();if(ctx)ctx.suspend()}else unlock()}
 function beep(hz,len=.1){
  if(!ctx||muted)return
  let t=ctx.currentTime,g=ctx.createGain(),o=ctx.createOscillator()
@@ -935,16 +935,16 @@ function dance(){
  card.querySelector('.bubble').textContent=playing?(hello.currentTime<1.91?'Én adom a ritmust…':'…te adod a jó választ!'):greeting()
 }
 hello.onplaying=hello.onpause=hello.onended=hello.ontimeupdate=dance
-function welcome(replay=false){
- if(muted||!hello.paused||greeted&&!replay)return
+function welcome(){
+ if(muted||!hello.paused)return
  greeted=true;unlock();hello.currentTime=0
  hello.play().catch(e=>{if(e.name!='AbortError'){greeted=false;dance();beep(540,.25)}})
 }
 document.addEventListener('click',e=>{
- if(state.phase=='lobby'&&e.target.closest('.karcsi,#name,#count'))welcome(!!e.target.closest('.karcsi'))
+ if(state.phase=='lobby'&&e.target.closest('.karcsi'))welcome()
 })
 document.addEventListener('keydown',e=>{
- if(state.phase=='lobby'&&e.target.matches('.karcsi')&&['Enter',' '].includes(e.key)){e.preventDefault();welcome(true)}
+ if(state.phase=='lobby'&&e.target.matches('.karcsi')&&['Enter',' '].includes(e.key)){e.preventDefault();welcome()}
 })
 function toggleBoard(){$('board').hidden=!$('board').hidden}
 function showBonus(){
@@ -1036,7 +1036,7 @@ function timer(){
  last=n
 }
 setInterval(timer,60)
-function join(){stopVoice();welcome();if(!muted)unlock();ask('join',{name:$('name').value})}
+function join(){stopVoice();welcome();ask('join',{name:$('name').value})}
 function start(again=false){stopVoice();if(!muted)unlock();let c=$('count');if(c.value&&c.reportValidity()){if(again){used=[];save('used','[]')}ask('start',{n:+c.value,used,again})}}
 function vote(k){if(pending||state.ans!=null)return;pending=true;document.querySelectorAll('.opt')[k].classList.add('pick');if(!muted)unlock();ask('answer',{run:state.run,i:state.i,k})}
 async function ask(action='poll',data={}){
